@@ -1,4 +1,4 @@
-"""Writes source records into raw.record exactly as received."""
+"""Writes source records into raw.record as received, except that NUL characters are stripped (jsonb rejects them)."""
 from __future__ import annotations
 
 from typing import Any, Iterable
