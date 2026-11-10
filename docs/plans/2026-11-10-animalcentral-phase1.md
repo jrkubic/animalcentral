@@ -2086,8 +2086,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     total, needs_license = 0, []
     for s in (s for s in studies if selected_for_events(s, bbox, max_locations)):
         sid, marker = s["id"], s.get("timestamp_last_deployed_location") or ""
-        if get_cursor(conn, SOURCE, f"events:{sid}") == marker:
-            continue
+        if marker and get_cursor(conn, SOURCE, f"events:{sid}") == marker:
+            continue  # unchanged since the last complete fetch (an empty marker never counts)
 
         def remember(md5: str, terms: str, sid: str = sid) -> None:
             conn.execute(
@@ -2100,12 +2100,12 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
         except LicenseNotAccepted:
             needs_license.append(sid)
             continue
-        rows = clip_rows(rows, bbox)
-        if limit is not None:
-            rows = rows[: max(0, limit - total)]
+        fetched = clip_rows(rows, bbox)
+        rows = fetched if limit is None else fetched[: max(0, limit - total)]
         ctx = {"study_id": sid, "license": s.get("license_type") or ""}
         total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in rows], run_id)
-        set_cursor(conn, SOURCE, f"events:{sid}", marker)
+        if marker and len(rows) == len(fetched):  # only a complete fetch advances the cursor
+            set_cursor(conn, SOURCE, f"events:{sid}", marker)
         conn.commit()
         if limit is not None and total >= limit:
             break
