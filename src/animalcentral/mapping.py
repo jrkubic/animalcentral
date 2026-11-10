@@ -1,0 +1,86 @@
+"""Runs mappers over raw records, writes canonical rows, quarantines failures."""
+from __future__ import annotations
+
+from typing import Callable, Iterable
+
+import psycopg
+
+from animalcentral.canonical import write
+from animalcentral.mappers import atn, movebank, otn
+from animalcentral.mappers.common import Mapped
+
+Mapper = Callable[[str, dict], Mapped]
+MAPPERS: dict[str, list[tuple[str, Mapper]]] = {
+    "atn": [("dataset", atn.map_dataset), ("event", atn.map_event)],
+    "obis_otn": [("dataset", otn.map_dataset), ("occurrence", otn.map_occurrence)],
+    "movebank": [("study", movebank.map_study), ("event", movebank.map_event)],
+}
+PAGE_SQL = (
+    "select source_key, payload from raw.record where source = %s and kind = %s and source_key > %s "
+    "order by source_key limit %s"
+)
+ERROR_SQL = "insert into raw.mapping_error (source, kind, source_key, error) values (%s, %s, %s, %s)"
+FINALIZE_SQL = """
+update canonical.study s set
+  taxa = case when cardinality(s.taxa) = 0 then coalesce(agg.taxa, '{}') else s.taxa end,
+  time_start = coalesce(s.time_start, agg.t0),
+  time_end = coalesce(s.time_end, agg.t1),
+  footprint = coalesce(s.footprint, agg.extent)
+from (
+  select study_uid,
+         array_agg(distinct scientific_name) filter (where scientific_name is not null) as taxa,
+         min(ts) as t0, max(ts) as t1, ST_SetSRID(ST_Extent(geom)::geometry, 4326) as extent
+  from canonical.event group by study_uid
+) agg
+where agg.study_uid = s.uid
+"""
+
+
+def _describe(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"[:1000]
+
+
+def _merge(parts: Iterable[Mapped]) -> Mapped:
+    out = Mapped()
+    for m in parts:
+        out.extend(m)
+    return out
+
+
+def map_source(conn: psycopg.Connection, source: str, batch_size: int = 5000) -> tuple[int, int]:
+    """Map every raw record for `source`. Returns (records mapped, records quarantined)."""
+    conn.execute("delete from raw.mapping_error where source = %s", (source,))
+    ok = failed = 0
+    for kind, fn in MAPPERS[source]:
+        last = ""
+        while True:
+            rows = conn.execute(PAGE_SQL, (source, kind, last, batch_size)).fetchall()
+            if not rows:
+                break
+            last = rows[-1]["source_key"]
+            good: list[tuple[str, Mapped]] = []
+            errors: list[tuple[str, str]] = []
+            for r in rows:
+                try:
+                    good.append((r["source_key"], fn(r["source_key"], r["payload"])))
+                except Exception as exc:  # any mapper failure is data, not a crash
+                    errors.append((r["source_key"], _describe(exc)))
+            try:
+                with conn.transaction():
+                    write(conn, _merge(m for _, m in good))
+            except psycopg.Error:
+                for key, m in good:  # find the rows the database rejected
+                    try:
+                        with conn.transaction():
+                            write(conn, m)
+                    except psycopg.Error as exc:
+                        errors.append((key, _describe(exc)))
+            if errors:
+                with conn.cursor() as cur:
+                    cur.executemany(ERROR_SQL, [(source, kind, k, e) for k, e in errors])
+            ok += len(rows) - len(errors)
+            failed += len(errors)
+            conn.commit()
+    conn.execute(FINALIZE_SQL)
+    conn.commit()
+    return ok, failed
