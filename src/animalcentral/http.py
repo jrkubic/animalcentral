@@ -53,9 +53,12 @@ class Http:
                 if timed_out or attempt == self._retries:
                     raise HttpError(f"GET {url} timed out: {exc}") from exc
                 timed_out = True
-            except httpx.RequestError as exc:
+            except httpx.TransportError as exc:
                 if attempt == self._retries:
                     raise HttpError(f"GET {url} failed: {exc}") from exc
+            except httpx.RequestError as exc:
+                # TooManyRedirects, DecodingError, ...: retrying will not change the outcome.
+                raise HttpError(f"GET {url} failed: {exc}") from exc
             else:
                 if resp.status_code not in RETRY_STATUS:
                     if resp.status_code >= 400:

@@ -73,10 +73,12 @@ def test_timeout_is_retried_only_once(httpx_mock):
     assert waits == [1]
 
 
-def test_non_transport_request_error_becomes_http_error(httpx_mock):
+def test_non_transport_request_error_is_not_retried(httpx_mock):
     httpx_mock.add_exception(httpx.TooManyRedirects("loop"), url=URL)
+    waits = []
     with pytest.raises(HttpError):
-        make(retries=0).get(URL)
+        Http(sleep=waits.append).get(URL)
+    assert waits == []
 
 
 def test_404_raises_immediately_with_status(httpx_mock):
