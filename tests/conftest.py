@@ -36,6 +36,8 @@ def db(_schema_conn):
     conn = _schema_conn
     conn.rollback()
     conn.execute(f"truncate {TABLES} cascade")
+    conn.execute("refresh materialized view tiles.tracks")
+    conn.execute("refresh materialized view tiles.receiver_detections")
     conn.commit()
     yield conn
     conn.rollback()

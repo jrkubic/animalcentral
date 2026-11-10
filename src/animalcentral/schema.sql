@@ -117,7 +117,7 @@ create table if not exists canonical.event (
 create index if not exists event_geom_idx on canonical.event using gist (geom);
 create index if not exists event_dep_ts_idx on canonical.event (deployment_uid, ts);
 create index if not exists event_species_ts_idx on canonical.event (lower(scientific_name), ts);
-create index if not exists event_study_idx on canonical.event (study_uid);
+create index if not exists event_study_idx on canonical.event (study_uid, deployment_uid, ts);
 create index if not exists study_footprint_idx on canonical.study using gist (footprint);
 
 -- tiles: what Martin serves ---------------------------------------------------
@@ -139,7 +139,7 @@ select e.deployment_uid as uid,
        extract(epoch from min(e.ts))::bigint as t_start,
        extract(epoch from max(e.ts))::bigint as t_end,
        count(*)::int as n_points,
-       ST_MakeLine(e.geom order by e.ts)::geometry(LineString, 4326) as geom
+       ST_MakeLine(e.geom order by e.ts, e.uid)::geometry(LineString, 4326) as geom
 from canonical.event e
 where e.sensor_type not in ('acoustic', 'deployment')
   and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])
@@ -147,7 +147,7 @@ group by e.deployment_uid
 having count(*) > 1;
 
 create materialized view if not exists tiles.receiver_detections as
-select md5(e.study_uid || coalesce(e.scientific_name, '') || ST_AsText(e.geom)) as uid,
+select md5(concat_ws('|', e.study_uid, coalesce(e.scientific_name, '<null>'), ST_AsEWKB(e.geom)::text)) as uid,
        e.study_uid,
        min(e.source) as source,
        e.scientific_name,
@@ -159,3 +159,9 @@ select md5(e.study_uid || coalesce(e.scientific_name, '') || ST_AsText(e.geom)) 
 from canonical.event e
 where e.sensor_type = 'acoustic' and not ('duplicate' = any(e.qc_flags))
 group by e.study_uid, e.scientific_name, e.geom;
+
+-- unique indexes let Martin's views be refreshed concurrently (no read lock)
+create unique index if not exists tracks_uid_idx on tiles.tracks (uid);
+create index if not exists tracks_geom_idx on tiles.tracks using gist (geom);
+create unique index if not exists receiver_detections_uid_idx on tiles.receiver_detections (uid);
+create index if not exists receiver_detections_geom_idx on tiles.receiver_detections using gist (geom);
