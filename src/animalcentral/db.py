@@ -12,7 +12,7 @@ SCHEMA_SQL = Path(__file__).with_name("schema.sql")
 
 
 def connect(url: str | None = None) -> psycopg.Connection:
-    return psycopg.connect(url or database_url(), row_factory=dict_row)
+    return psycopg.connect(url or database_url(), row_factory=dict_row, connect_timeout=5)
 
 
 def apply_schema(conn: psycopg.Connection) -> None:

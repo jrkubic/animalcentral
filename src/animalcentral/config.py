@@ -18,7 +18,7 @@ DUP_DISTANCE_M = 100.0
 
 def database_url() -> str:
     return os.environ.get(
-        "DATABASE_URL", "postgresql://animalcentral:animalcentral@localhost:5433/animalcentral"
+        "DATABASE_URL", "postgresql://animalcentral:animalcentral@127.0.0.1:5433/animalcentral"
     )
 
 

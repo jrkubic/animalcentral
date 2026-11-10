@@ -7,7 +7,7 @@ from psycopg.rows import dict_row
 from animalcentral.db import apply_schema
 
 TEST_URL = os.environ.get(
-    "TEST_DATABASE_URL", "postgresql://animalcentral:animalcentral@localhost:5433/animalcentral_test"
+    "TEST_DATABASE_URL", "postgresql://animalcentral:animalcentral@127.0.0.1:5433/animalcentral_test"
 )
 
 TABLES = (
