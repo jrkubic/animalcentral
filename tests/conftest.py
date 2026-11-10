@@ -1,0 +1,41 @@
+import os
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from animalcentral.db import apply_schema
+
+TEST_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql://animalcentral:animalcentral@localhost:5433/animalcentral_test"
+)
+
+TABLES = (
+    "raw.record, raw.mapping_error, canonical.event, canonical.deployment, canonical.tag, "
+    "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit"
+)
+
+
+@pytest.fixture(scope="session")
+def _schema_conn():
+    try:
+        conn = psycopg.connect(TEST_URL, row_factory=dict_row, connect_timeout=3)
+    except psycopg.OperationalError:
+        if os.environ.get("REQUIRE_DB"):
+            raise
+        pytest.skip("test database not running: docker compose up -d db")
+    conn.execute("drop schema if exists raw, canonical, ops, tiles cascade")
+    conn.commit()
+    apply_schema(conn)
+    yield conn
+    conn.close()
+
+
+@pytest.fixture
+def db(_schema_conn):
+    conn = _schema_conn
+    conn.rollback()
+    conn.execute(f"truncate {TABLES} cascade")
+    conn.commit()
+    yield conn
+    conn.rollback()
