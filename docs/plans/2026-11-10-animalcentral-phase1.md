@@ -1826,7 +1826,7 @@ def test_missing_organism_goes_to_unknown_individual():
 
 
 def test_release_record_is_deployment():
-    (e,) = otn.map_occurrence("x", {**OCC, "samplingProtocol": "tag release"}).event
+    (e,) = otn.map_occurrence("x", {**OCC, "samplingProtocol": "tracking tags"}).event
     assert e["sensor_type"] == "deployment" and e["loc_quality"] == "user"
 
 
@@ -1869,7 +1869,7 @@ def _sensor(protocol: str) -> tuple[str, str | None]:
     text = protocol.lower()
     if not text or "acoustic" in text:
         return "acoustic", "receiver"
-    if "release" in text or "tagging" in text:
+    if text == "tracking tags" or "release" in text or "tagging" in text:  # OTN release records say "tracking tags"
         return "deployment", "user"
     return text, None
 

@@ -1,0 +1,73 @@
+# API spike notes (Task 1)
+
+Run on 2026-11-10. These notes record what the three sources actually return, checked against the "Facts verified" section of the phase-1 plan.
+
+## ATN (ERDDAP, `https://atn.ioos.us/erddap`)
+
+**Info CSV header.** `GET /info/stanford_import_ssm_public/index.csv` starts with
+
+```
+Row Type,Variable Name,Attribute Name,Data Type,Value
+```
+
+This matches the plan.
+
+**Stanford rows in the pilot box.** The plan's query (`time,latitude,longitude,genus,species,topp_id`, box -82..-65 lon, 24..46 lat) returns 23,847 lines. Line 1 is the column names and line 2 is the units (`UTC,degrees_north,degrees_east,,,`), so there are **23,845 data rows**:
+
+- 161 animals (distinct `topp_id`);
+- 3 species: *Thunnus thynnus*, *Caretta caretta* and *Makaira nigricans*;
+- times from 2002-01-12T05:00:00Z to 2017-12-09T11:52:00Z, all in ISO `...Z` form.
+
+**Variables.** The Stanford dataset has `latitude, longitude, time, genus, common_name, species, event_id, workgroup, topp_id, deploy_year, taxon, time_coverage_start, time_coverage_end, deployment_date`. It has no `type` or `location_class` column, which confirms these rows are state-space-model output.
+
+**Other facts checked:**
+- A query that matches nothing returns HTTP 404 (tested with `latitude>=89`). This matches the plan.
+- `allDatasets` lists 404 datasets once its own row is removed. The facts file says 406. The small drift doesn't affect any code.
+
+## OBIS / OTN (`https://api.obis.org/v3`)
+
+**The sample query from the plan works as documented.** `GET /occurrence?datasetid=6fbacc17-…&size=2&fields=id,eventDate,samplingProtocol,locality` returns `{"total": 69505, "results": [...]}`. The first record is `eventDate "2020-10-02 22:07:21"`, `samplingProtocol "acoustic detection"`, `locality "LINE\ARRAY:SERC1, STATION:HIGHIS"`.
+
+**`samplingProtocol` values.**
+- In a 1,000-row sample of that dataset, all 1,000 rows are `acoustic detection`.
+- Across the whole OTN node, `GET /facet?facets=samplingProtocol&nodeid=68f83ea7-…` returns exactly two values:
+  - `acoustic detection`: 8,610,938 rows overall and 1,996,080 inside the pilot box;
+  - **`tracking tags`**: 31,649 rows overall and 2,473 inside the pilot box.
+- `tracking tags` rows are **tag release records**. They have `basisOfRecord = HumanObservation` (detections are `MachineObservation`), a `catalogNumber` ending in `-release` (for example `NARR-2326-release`), and a place name in `locality` (for example `NarraguagusRiver`) rather than a receiver station.
+
+**`eventDate` formats.** In a 5,000-row sample from the box, three formats appear:
+- `2020-10-02 22:07:21`: 95%;
+- `2022-08-22 16:28:53.091200`, with microseconds: 5%;
+- `2022-07-16T16:50:00Z`: only on the release records.
+
+`parse_ts` (Task 2) handles all three.
+
+**Volume.** Inside the pilot box, the OTN node has about **2.0M occurrences** (1,998,553), against about 1.5M in the facts file. The difference changes nothing in the code. Ingest time and database size will be roughly a third higher than estimated.
+
+## Martin
+
+`docker pull ghcr.io/maplibre/martin:v0.13.0` works. `martin --version` prints `martin 0.13.0`, and the image accepts `-c/--config`. `docker-compose.yml` is unchanged.
+
+## Movebank: pending credentials
+
+Step 3 was **not run**. Jake hasn't put a Movebank account in `.env` yet. `scripts/spike.py` is written and ready (`uv run --env-file .env python scripts/spike.py`). No license was accepted. Still to do:
+
+- [ ] (a) List the study attribute names. Confirm that `id, name, license_type, main_location_lat, main_location_long, taxon_ids, timestamp_first_deployed_location, timestamp_last_deployed_location, principal_investigator_name, contact_person_name, citation, i_have_download_access, i_can_see_data, is_test, number_of_deployed_locations` all exist, and whether `taxon_ids` holds names.
+- [ ] (b) Find the sensor type ids for gps, argos-doppler-shift, radio-transmitter and solar-geolocator.
+- [ ] (c) Record the exact license handshake: what the first response looks like, and whether `license-md5` alone is enough or the cookie from the first call is also needed.
+- [ ] (d) Record the timestamp format.
+- [ ] (e) Record the actual `license_type` values. The plan assumes `CC_0, CC_BY, CC_BY_NC, CUSTOM`.
+- [ ] (f) Check whether `entity_type=event` returns only records inside deployments, or also pre- and post-deployment records. If both, request deployed records only, or add a QC flag.
+
+Until these are checked, the Movebank fixtures in Tasks 11–12 stay **synthetic**. Revisit those tasks once the account exists.
+
+## Plan corrections (Step 5)
+
+One finding contradicts plan code, and the plan has been fixed.
+
+- **Task 10 (OTN mapper):** `_sensor()` mapped release records to `deployment` only when `samplingProtocol` contained "release" or "tagging", and the test used the made-up value `"tag release"`. The real value is `"tracking tags"`. The old code would have given those 2,473 in-box rows `sensor_type = "tracking tags"` and `loc_quality = None`. The Task 4 QC excludes only `acoustic` and `deployment` from the speed check, so those rows would have been speed-checked like fixes.
+  - **Change:** the test now uses `"samplingProtocol": "tracking tags"`, and `_sensor()` now checks `text == "tracking tags" or "release" in text or "tagging" in text` before returning `("deployment", "user")`.
+
+Nothing else contradicts Tasks 7–18:
+- The ATN CSV layout (units on line 2, 404 when nothing matches) and the Stanford columns match the fixtures in Tasks 7, 8 and 13.
+- The OBIS fields and the timestamp formats match Tasks 9 and 10.
