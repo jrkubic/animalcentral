@@ -246,8 +246,12 @@ Record in the notes:
 - (b) the sensor type ids for gps, argos-doppler-shift, radio-transmitter and solar-geolocator.
 - (c) the exact license handshake: what the first response looks like, and whether `license-md5` alone works or a cookie from the first call is also needed. `httpx.Client` keeps cookies.
 - (d) the timestamp format.
+- (e) the actual `license_type` values. The plan assumes `CC_0, CC_BY, CC_BY_NC, CUSTOM`.
+- (f) whether `entity_type=event` returns only records inside deployments, or also pre-/post-deployment records. Movebank's collaboration guide warns about the latter. If they are included, request deployed records only, or add a QC flag.
 
-Only **with Jake's explicit OK**, accept the license for that one study in step (c). Accepting a license is a legal agreement made on his account.
+**License acceptance — granted.** Jake gave his OK on 2026-11-10. The scope is accepting Movebank study licenses on his account for the pilot-region event pass (this spike, and `--accept-licenses` in Task 20). The connector stores every accepted license text in `ops.accepted_license`.
+
+**Movebank's collaboration guide.** For published uses, Movebank asks that owners of public studies be contacted, even when their license does not require it. Studies with `CUSTOM` licenses may forbid passing their data on. The catalog therefore shows each study's contact, and export leaves out non-redistributable studies by default (Tasks 12 and 16).
 
 **Step 4: Martin.** Run `docker pull ghcr.io/maplibre/martin:v0.13.0`. If that tag doesn't exist, choose the newest tag at least two weeks old from `https://github.com/maplibre/martin/releases` and update `docker-compose.yml`.
 
@@ -825,6 +829,7 @@ create table if not exists canonical.study (
   footprint geometry(Geometry, 4326),
   citation text,
   url text,
+  redistributable boolean not null default true,  -- false: owner's custom terms; excluded from export by default
   updated_at timestamptz not null default now()
 );
 create table if not exists canonical.individual (
@@ -1157,7 +1162,7 @@ from animalcentral.mappers.common import Mapped
 
 COLUMNS: dict[str, list[str]] = {
     "study": ["uid", "source", "source_study_id", "title", "contact", "license", "access", "taxa",
-              "time_start", "time_end", "footprint", "citation", "url"],
+              "time_start", "time_end", "footprint", "citation", "url", "redistributable"],
     "individual": ["uid", "study_uid", "source_individual_id", "scientific_name", "taxon_key", "sex", "life_stage"],
     "tag": ["uid", "source", "source_tag_id", "manufacturer", "model", "sensor_type"],
     "deployment": ["uid", "individual_uid", "tag_uid", "deploy_on", "deploy_off"],
@@ -1166,7 +1171,7 @@ COLUMNS: dict[str, list[str]] = {
 }
 GEOMETRY_COLUMNS = {"footprint", "geom"}
 ORDER = ("study", "individual", "tag", "deployment", "event")
-DEFAULTS = {"taxa": []}
+DEFAULTS = {"taxa": [], "redistributable": True}
 
 
 def _upsert_sql(table: str) -> str:
@@ -2148,6 +2153,12 @@ def test_study_with_download_access():
     assert s["footprint"] == "POINT(-75.1 39.2)" and s["taxa"] == ["Pandion haliaetus"]
     assert s["contact"] == "R. Bierregaard"
     assert "movebank.org" in s["url"]
+    assert s["redistributable"] is True
+
+
+def test_custom_license_is_not_redistributable():
+    (s,) = movebank.map_study("44", {**STUDY, "license_type": "CUSTOM"}).study
+    assert s["redistributable"] is False
 
 
 def test_study_without_access_is_metadata_only():
@@ -2196,6 +2207,9 @@ from animalcentral.mappers.common import Mapped, parse_ts, point_wkt, require, t
 SOURCE = "movebank"
 # Movebank sensor_type_id values. Confirm these in Task 1 (entity_type=tag_type).
 SENSOR_BY_ID = {"653": "gps", "82798": "argos", "673": "radio", "3886658": "light-level"}
+# Licenses that allow passing the data on. CUSTOM means the owner's own terms, which may forbid it.
+# CC_BY_NC allows only non-commercial reuse; revisit this if animalcentral becomes a commercial product.
+OPEN_LICENSES = {"CC_0", "CC_BY", "CC_BY_NC"}
 
 
 def map_study(key: str, p: dict) -> Mapped:
@@ -2211,6 +2225,7 @@ def map_study(key: str, p: dict) -> Mapped:
         "footprint": point_wkt(lon, lat) if lon is not None and lat is not None else None,
         "citation": p.get("citation") or None,
         "url": f"https://www.movebank.org/cms/webapp?gwt_fragment=page=studies,path=study{key}",
+        "redistributable": (p.get("license_type") or "").upper() in OPEN_LICENSES,
     }])
 
 
@@ -2240,7 +2255,7 @@ def map_event(key: str, p: dict) -> Mapped:
 **Step 4: Run the tests**
 
 Run: `uv run pytest tests/test_movebank_mapper.py -q`
-Expected: 5 passed.
+Expected: 6 passed.
 
 **Step 5: Commit**
 
@@ -2774,6 +2789,14 @@ def test_export_csv(client):
     assert len(rows) == 2 and rows[0]["license"] == "CC-BY-4.0" and rows[0]["citation"] == "Cite atn:s1"
 
 
+def test_export_skips_restricted_studies_unless_asked(client, db):
+    db.execute("update canonical.study set redistributable = false where uid = 'atn:s1'")
+    db.commit()
+    assert len(list(csv.DictReader(io.StringIO(client.get("/api/export.csv").text)))) == 0
+    resp = client.get("/api/export.csv", params={"include_restricted": "true"})
+    assert len(list(csv.DictReader(io.StringIO(resp.text)))) == 2
+
+
 def test_runs_and_static_page(client):
     assert client.get("/api/runs").status_code == 200
     assert "animalcentral" in client.get("/").text
@@ -2807,7 +2830,7 @@ WEB_DIR = Path(__file__).with_name("web")
 app = FastAPI(title="animalcentral", version="0.1.0")
 
 STUDY_COLUMNS = (
-    "uid, source, title, access, taxa, time_start, time_end, license, contact, citation, url, "
+    "uid, source, title, access, taxa, time_start, time_end, license, contact, citation, url, redistributable, "
     "ST_AsGeoJSON(footprint)::json as footprint"
 )
 EXPORT_SQL = """
@@ -2901,10 +2924,13 @@ def export(
     start: date | None = None,
     end: date | None = None,
     include_flagged: bool = True,
+    include_restricted: bool = False,
     limit: int = Query(500_000, ge=1, le=2_000_000),
     conn=Depends(get_conn),
 ):
-    where, params = ["true"], {"limit": limit}
+    # Studies under the owner's custom terms are left out unless the caller asks for them explicitly.
+    where, params = ["(s.redistributable or %(include_restricted)s)"], {"limit": limit,
+                                                                        "include_restricted": include_restricted}
     if study:
         where.append("e.study_uid = %(study)s")
         params["study"] = study
@@ -2945,7 +2971,7 @@ app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")
 **Step 4: Run the tests**
 
 Run: `uv run pytest tests/test_api.py -q`
-Expected: 6 passed.
+Expected: 7 passed.
 
 **Step 5: Commit**
 
@@ -3357,7 +3383,7 @@ async function showStudy(e) {
     <dt>Species</dt><dd>${esc((s.taxa || []).join(", "))}</dd>
     <dt>Dates</dt><dd>${esc((s.time_start || "").slice(0, 10))} to ${esc((s.time_end || "").slice(0, 10))}</dd>
     <dt>Contact</dt><dd>${esc(s.contact)}</dd>
-    <dt>License</dt><dd>${esc(s.license)}</dd>
+    <dt>License</dt><dd>${esc(s.license)}${s.redistributable ? "" : " (use requires the owner's terms; not in exports)"}</dd>
     <dt>Cite</dt><dd>${esc(s.citation)}</dd>
     <dt>Here</dt><dd>${s.n_events} points, ${s.n_flagged} flagged</dd></dl>
     ${s.url ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">Open at source</a></p>` : ""}
@@ -3559,7 +3585,7 @@ Run: `uv run animalcentral report`. Write the counts and any mapping errors into
 
 Run: `uv run --env-file .env animalcentral -v ingest all`.
 - Expect OBIS to take the longest (about 1.5M occurrences at 10k per page).
-- Movebank runs only for studies whose licenses you have accepted. Run with `--accept-licenses` **only after Jake approves it**.
+- Run with `--accept-licenses`. Jake approved this on 2026-11-10, and the scope is pilot-region Movebank studies. Afterwards, list `ops.accepted_license` (study id and accepted_at) in `docs/spike-notes.md` so Jake can see what was agreed to.
 
 **Step 3: Check against the definition of done (design §9)**
 
