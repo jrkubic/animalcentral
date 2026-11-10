@@ -15,7 +15,7 @@ OCC = {
     "scientificName": "Morone saxatilis", "organismID": "CBJUVSB-1318529-2020-07-21",
     "catalogNumber": "otn:ACT.SERC1:HIGHIS-VR2W-125168", "coordinateUncertaintyInMeters": 1000,
     "samplingProtocol": "acoustic detection", "license": "https://creativecommons.org/licenses/by/4.0/",
-    "locality": "LINE\ARRAY:SERC1, STATION:HIGHIS",
+    "locality": "LINE\\ARRAY:SERC1, STATION:HIGHIS",
 }
 
 
