@@ -1,0 +1,293 @@
+<title>animalcentral</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,600;1,8..60,400&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: one reading column of ~68ch on chart-paper ground; full-width bands only for the stat and the pipeline. */
+:root {
+  --paper: #f2f5f4;
+  --panel: #e6ecea;
+  --ink: #13242b;
+  --muted: #56676d;
+  --rule: #c9d4d2;
+  --track: #0b6e6c;     /* tag-track teal: the accent */
+  --signal: #a8640a;    /* Argos amber: used only for location-class marks */
+  --ok: #2f7a3e;
+  --partial: #8a6a10;
+  --unclear: #7a4f8c;
+  --display: "Archivo", "Arial Narrow", system-ui, sans-serif;
+  --body: "Source Serif 4", Georgia, "Times New Roman", serif;
+  --mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0f1a1e; --panel: #172429; --ink: #dfe8e6; --muted: #93a5a9; --rule: #2b3b40;
+    --track: #4cc2b9; --signal: #e0a24a; --ok: #6cc07c; --partial: #d8b44a; --unclear: #c39ad3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0f1a1e; --panel: #172429; --ink: #dfe8e6; --muted: #93a5a9; --rule: #2b3b40;
+  --track: #4cc2b9; --signal: #e0a24a; --ok: #6cc07c; --partial: #d8b44a; --unclear: #c39ad3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--paper); color: var(--ink);
+  font-family: var(--body); font-size: 17px; line-height: 1.6;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 64px;
+}
+.col { max-width: 68ch; margin: 0 auto; }
+.wide { max-width: 1040px; margin: 0 auto; }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2.4rem, 7vw, 4rem); font-weight: 800; font-stretch: 75%; letter-spacing: -0.01em; }
+h2 { font-size: 1.7rem; font-weight: 700; font-stretch: 85%; }
+h3 { font-size: 1.1rem; font-weight: 650; font-stretch: 95%; }
+p { margin: 0; }
+a { color: var(--track); text-underline-offset: 2px; }
+a:focus-visible { outline: 2px solid var(--track); outline-offset: 2px; }
+.eyebrow { font-family: var(--mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+section { padding-block: 48px 0; }
+section > .col, section > .wide { display: flex; flex-direction: column; gap: 16px; }
+.mono { font-family: var(--mono); font-size: 0.86em; }
+
+/* Header */
+header { padding-block: 56px 8px; }
+header .col { display: flex; flex-direction: column; gap: 18px; }
+.lede { font-size: 1.22rem; line-height: 1.5; }
+.meta { display: flex; flex-wrap: wrap; gap: 8px 20px; font-family: var(--mono); font-size: 0.78rem; color: var(--muted); }
+
+/* Track motif under the title: Argos fixes with location classes */
+.trackline { width: 100%; max-width: 100%; height: 56px; display: block; }
+.trackline .path { fill: none; stroke: var(--track); stroke-width: 2; stroke-dasharray: 4 5; }
+.trackline .fix { fill: var(--signal); }
+.trackline text { fill: var(--muted); font-family: var(--mono); font-size: 10px; }
+
+/* Stat band */
+.band { background: var(--panel); border-block: 1px solid var(--rule); margin-left: calc(-1 * max(16px, env(safe-area-inset-left, 0px))); margin-right: calc(-1 * max(16px, env(safe-area-inset-right, 0px))); padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 36px; margin-top: 40px; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 28px; }
+.stat .num { font-family: var(--display); font-weight: 800; font-stretch: 75%; font-size: 3.2rem; line-height: 1; color: var(--track); font-variant-numeric: tabular-nums; }
+.stat p { margin-top: 8px; font-size: 0.95rem; }
+.stat cite { display: block; margin-top: 6px; font-style: normal; font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+
+/* Same variable, many formats */
+.formats { border: 1px solid var(--rule); border-radius: 4px; overflow: hidden; }
+.formats .row { display: grid; grid-template-columns: 9ch 1fr; gap: 12px; padding: 8px 14px; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 0.85rem; }
+.formats .row:first-child { border-top: 0; background: var(--panel); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.formats .row span:first-child { color: var(--muted); }
+.formats .row code { overflow-wrap: anywhere; min-width: 0; }
+
+/* Evidence table */
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+th { text-align: left; font-family: var(--mono); font-weight: 500; font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); padding: 8px 10px; border-bottom: 1px solid var(--ink); }
+td { padding: 12px 10px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+td:first-child { min-width: 16ch; }
+td .src { display: block; margin-top: 4px; font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
+.pill { display: inline-block; font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase; padding: 2px 8px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+.pill.ok { color: var(--ok); } .pill.partial { color: var(--partial); } .pill.unclear { color: var(--unclear); }
+
+/* Gap -> answer pairs */
+.pairs { display: grid; gap: 0; border-top: 1px solid var(--rule); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding-block: 18px; border-bottom: 1px solid var(--rule); }
+.pair > div { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.pair .label { font-family: var(--mono); font-size: 0.7rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.pair .answer .label { color: var(--track); }
+.phase-tag { font-family: var(--mono); font-size: 0.72rem; color: var(--muted); }
+@media (max-width: 620px) { .pair { grid-template-columns: 1fr; gap: 10px; } }
+
+/* Pipeline */
+.pipe { display: grid; grid-template-columns: 1.1fr auto 1fr auto 1fr auto 1.1fr; align-items: stretch; gap: 10px; }
+.stage { border: 1px solid var(--rule); border-radius: 4px; padding: 14px; background: var(--paper); min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.stage.core { border-color: var(--track); }
+.stage h3 { font-size: 0.98rem; }
+.stage ul { margin: 0; padding-left: 1.1em; font-size: 0.88rem; }
+.stage .later { color: var(--muted); font-style: italic; }
+.arrow { align-self: center; font-family: var(--mono); color: var(--track); font-size: 1.2rem; }
+@media (max-width: 860px) { .pipe { grid-template-columns: 1fr; } .arrow { justify-self: center; transform: rotate(90deg); } }
+
+/* Lists */
+ul.plain { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 10px; }
+ul.plain li { padding-left: 22px; position: relative; }
+ul.plain li::before { content: ""; position: absolute; left: 4px; top: 0.62em; width: 7px; height: 7px; border-radius: 50%; background: var(--track); }
+ol.done { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 8px; }
+.roadmap { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+.roadmap > div { border-top: 3px solid var(--track); padding-top: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.roadmap > div.next { border-top-color: var(--rule); }
+.roadmap ul { margin: 0; padding-left: 1.1em; font-size: 0.95rem; }
+.caveats li::before { background: var(--unclear) !important; }
+.sources { font-size: 0.85rem; color: var(--muted); }
+.sources ol { padding-left: 1.4em; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.sources a { overflow-wrap: anywhere; }
+footer { margin-top: 56px; padding-top: 16px; border-top: 1px solid var(--rule); font-family: var(--mono); font-size: 0.75rem; color: var(--muted); }
+@media (prefers-reduced-motion: no-preference) {
+  .trackline .path { animation: crawl 14s linear infinite; }
+  @keyframes crawl { to { stroke-dashoffset: -90; } }
+}
+</style>
+
+<header>
+  <div class="col">
+    <span class="eyebrow">Brief · Phase 1 design · November 2026</span>
+    <h1>animalcentral</h1>
+    <svg class="trackline" viewBox="0 0 680 56" preserveAspectRatio="none" aria-hidden="true">
+      <path class="path" d="M4 40 C 70 10, 120 50, 190 30 S 300 8, 360 28 S 470 52, 540 22 S 640 18, 676 30"/>
+      <circle class="fix" cx="62" cy="22" r="4"/><text x="70" y="16">LC 3</text>
+      <circle class="fix" cx="196" cy="30" r="4"/><text x="204" y="46">LC 1</text>
+      <circle class="fix" cx="352" cy="26" r="4"/><text x="360" y="16">LC A</text>
+      <circle class="fix" cx="530" cy="25" r="4"/><text x="538" y="46">LC B</text>
+    </svg>
+    <p class="lede">Animal tracking data is spread across vendor portals and separate research networks that use different formats. animalcentral pulls the public sources into one place, so a researcher can ask “what is tracked here?” and get one answer covering birds, sea turtles, sharks and whales.</p>
+    <div class="meta"><span>Status: design approved, prototype next</span><span>Pilot region: US Atlantic coast</span></div>
+  </div>
+</header>
+
+<div class="band">
+  <div class="wide stats">
+    <div class="stat"><div class="num">12%</div><p>of 9,647 discoverable tracking studies allow public download of their data.</p><cite>Davidson et al. 2025, Nature Ecology &amp; Evolution</cite></div>
+    <div class="stat"><div class="num">8</div><p>separate platforms had to be searched to count those studies. Marine and land networks “followed parallel, but largely separate, trajectories for decades.”</p><cite>Davidson et al. 2025</cite></div>
+    <div class="stat"><div class="num">months–years</div><p>to coordinate data sharing and processing for a large tracking synthesis, “limiting our ability to respond to time-sensitive data needs.”</p><cite>Davidson et al. 2025</cite></div>
+  </div>
+</div>
+
+<section>
+  <div class="col">
+    <span class="eyebrow">The problem</span>
+    <h2>The data exists, but it is split up and formatted differently in each place</h2>
+    <p>Tags are sold by many makers, and data reaches users through each maker's portal, through satellite operators, and through networks that each cover one part of the animal world. Lotek alone runs separate web services for Argos, legacy Iridium, current Iridium, Globalstar and cellular devices, on four different login hosts. Wildlife Computers now tells users to keep logins for three portals because Argos data is moving to the new operator Kinéis.</p>
+    <p>Even when the data can be reached, the same variable arrives in different shapes. Campbell et al. (2016) recorded these timestamp formats from different manufacturers:</p>
+    <div class="formats" role="table" aria-label="Timestamp formats reported by different tag manufacturers">
+      <div class="row" role="row"><span role="columnheader">Variable</span><span role="columnheader">As delivered</span></div>
+      <div class="row" role="row"><span role="cell">time</span><code role="cell">dd/MM/yyyy h:mm</code></div>
+      <div class="row" role="row"><span role="cell">time</span><code role="cell">h:mm:ss.s MM.dd.yyyy</code></div>
+      <div class="row" role="row"><span role="cell">time</span><code role="cell">yyyy.MM.dd hh:mm:ss</code></div>
+      <div class="row" role="row"><span role="cell">time zone</span><code role="cell">(often not stated)</code></div>
+    </div>
+    <p>The same paper describes a firmware update that changed the units of ground speed with no change in the output files. A shift like that can go unnoticed in a merged dataset. Euromammals hit the same class of problem: deployment times were recorded in local time while the collars logged in UTC, so the first locations of each animal did not line up.</p>
+  </div>
+</section>
+
+<section>
+  <div class="col">
+    <span class="eyebrow">Evidence</span>
+    <h2>What the literature supports</h2>
+    <p>We checked each part of the problem statement against published sources and vendor documentation.</p>
+  </div>
+  <div class="wide scroll" style="margin-top:16px">
+    <table>
+      <thead><tr><th>Claim</th><th>Verdict</th><th>What the source says</th></tr></thead>
+      <tbody>
+        <tr><td>Vendors report the same variables inconsistently, which blocks automated upload and merging</td><td><span class="pill ok">Supported</span></td><td>“The resulting ambiguities in how data, and even the same variables, are reported make it almost impossible for data upload into the repositories to be a fully automated process.” Writing an import routine for each device is “time-consuming and error-prone.”<span class="src">Campbell et al. 2016, Animal Biotelemetry 4:1</span></td></tr>
+        <tr><td>Manufacturer file differences block standardisation</td><td><span class="pill ok">Supported</span></td><td>Datasets “are not easily discoverable, universally comparable, nor readily accessible”; manufacturer heterogeneity is “a major bottleneck.”<span class="src">Sequeira et al. 2021, Methods in Ecology and Evolution</span></td></tr>
+        <tr><td>Marine, land and acoustic networks don't connect</td><td><span class="pill ok">Supported</span></td><td>NOAA workshops found “no central data repository from which others can access and use ALL telemetry data”, and that the two acoustic tag makers not sharing codes “significantly limits data collection efficiency.”<span class="src">IOOS Animal Telemetry Network regional workshops, 2017–2019</span></td></tr>
+        <tr><td>Movebank can't decode most Argos sensor data</td><td><span class="pill ok">Supported</span></td><td>GPS and sensor data from Argos tags are proprietary. Movebank decodes only GeoTrak, Lotek and Microwave; other users must decode before import. Wildlife Computers is not on Movebank's live-feed list.<span class="src">Movebank documentation</span></td></tr>
+        <tr><td>Live access isn't guaranteed</td><td><span class="pill ok">Supported</span></td><td>Movebank “does not guarantee uninterrupted data access to data feeds.”<span class="src">Movebank live data feeds page</span></td></tr>
+        <tr><td>The move from Argos to Kinéis adds friction</td><td><span class="pill ok">Supported</span></td><td>“Ensure you have login credentials for each portal.” Automatic integration “is not yet available”; active tags need repeated manual imports.<span class="src">Wildlife Computers Kinéis guide, Sept 2026</span></td></tr>
+        <tr><td>Lotek splits data across five services</td><td><span class="pill partial">Partly</span></td><td>Five services exist, but they sit on about four login hosts, and a newer Lotek Cloud Service may be consolidating them.<span class="src">lotek.com/lotek-web-service</span></td></tr>
+        <tr><td>The same tracks appear in both ATN and OBIS</td><td><span class="pill unclear">Unclear</span></td><td>Data can reach OBIS through several routes, and repositories warn providers against double-sharing, but we found no documented duplicates.<span class="src">IOOS ATN archive docs; Kot et al. 2010, PLoS ONE</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="col">
+    <span class="eyebrow">Where the gap is now</span>
+    <h2>What existing tools already cover, and what they leave</h2>
+    <p>The problem is older than some of the fixes. Since 2016, Movebank has added automated live feeds from more than 30 tag makers, so GPS collars on land animals and birds are largely covered. Tools like Gundi (EarthRanger), the <span class="mono">collar</span> R package, movepub and MoveApps each solve one piece. Three gaps remain open:</p>
+    <ul class="plain">
+      <li><strong>Seeing across networks.</strong> Movebank, the Animal Telemetry Network (ATN), the Ocean Tracking Network (OTN), Motus and GBIF each standardise within their own domain. Nothing lets you see a turtle's satellite track, a shark's acoustic detections and a bird's GPS track together.</li>
+      <li><strong>Argos and Kinéis tags outside three vendors.</strong> Especially Wildlife Computers marine tags, which now span three portals.</li>
+      <li><strong>Operational use.</strong> Agencies, zoos and permitting teams need their own live database, alerts and dashboards. Research archives don't promise that.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="col">
+    <span class="eyebrow">How animalcentral answers it</span>
+    <h2>Each documented problem, and the part of the design that addresses it</h2>
+    <div class="pairs">
+      <div class="pair"><div><span class="label">Problem</span><p>Studies are hidden across 8+ platforms; most data isn't downloadable.</p></div><div class="answer"><span class="label">animalcentral</span><p>A global catalog of studies from Movebank, ATN and OTN on one map, including studies whose data you can't download, shown with species, dates, license and owner contact so you know whom to ask.</p><span class="phase-tag">Phase 1</span></div></div>
+      <div class="pair"><div><span class="label">Problem</span><p>Satellite, acoustic and GPS data live in separate systems and models.</p></div><div class="answer"><span class="label">animalcentral</span><p>One canonical model (Movebank's study, individual, tag, deployment and event, with Darwin Core taxonomy). Acoustic detections become events at the receiver, so all three kinds of data share one table and one map.</p><span class="phase-tag">Phase 1</span></div></div>
+      <div class="pair"><div><span class="label">Problem</span><p>Timestamps, units and time zones vary; import routines are error-prone.</p></div><div class="answer"><span class="label">animalcentral</span><p>Source records are kept exactly as received. Small tested mappers convert them, with time stored in UTC and each source's quirks covered by test cases. Rows that fail to map are set aside and counted, not silently dropped.</p><span class="phase-tag">Phase 1</span></div></div>
+      <div class="pair"><div><span class="label">Problem</span><p>Every project redoes quality control and duplicate checks.</p></div><div class="answer"><span class="label">animalcentral</span><p>Shared QC flags on every point: cross-source duplicates, impossible speeds, low Argos location classes. Points are flagged, never deleted, so researchers decide what to keep.</p><span class="phase-tag">Phase 1</span></div></div>
+      <div class="pair"><div><span class="label">Problem</span><p>Combining data risks losing who owns it and under what terms.</p></div><div class="answer"><span class="label">animalcentral</span><p>Every point carries its source, original record ID, license and citation through to every export.</p><span class="phase-tag">Phase 1</span></div></div>
+      <div class="pair"><div><span class="label">Problem</span><p>Own-tag users juggle Lotek, Wildlife Computers and Argos/Kinéis portals, with no live guarantee.</p></div><div class="answer"><span class="label">animalcentral</span><p>Vendor connectors feed the same pipeline. Cleaned events go to ThingsBoard, which handles device management, alerts and dashboards.</p><span class="phase-tag">Phase 2</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wide">
+    <span class="eyebrow">The prototype</span>
+    <h2>Phase 1 pipeline</h2>
+  </div>
+  <div class="wide pipe" style="margin-top:16px">
+    <div class="stage"><h3>Sources</h3><ul><li>Movebank API</li><li>ATN via ERDDAP</li><li>OTN via OBIS</li><li class="later">Vendor portals (phase 2)</li></ul></div>
+    <span class="arrow" aria-hidden="true">→</span>
+    <div class="stage"><h3>Raw store</h3><ul><li>Records exactly as received</li><li>Re-mappable without downloading again</li></ul></div>
+    <span class="arrow" aria-hidden="true">→</span>
+    <div class="stage core"><h3>Canonical model + QC</h3><ul><li>Study, individual, tag, deployment, event</li><li>UTC times, location quality</li><li>Duplicate / speed / Argos class flags</li></ul></div>
+    <span class="arrow" aria-hidden="true">→</span>
+    <div class="stage"><h3>Outputs</h3><ul><li>Map with filters</li><li>Search API</li><li>Merged CSV export</li><li class="later">ThingsBoard, alerts (phase 2)</li></ul></div>
+  </div>
+  <div class="col" style="margin-top:24px; display:flex; flex-direction:column; gap:16px;">
+    <p>It runs on PostgreSQL with PostGIS, Python connectors, a small API and a web map. The catalog is global. Full tracks and detections are loaded for one pilot region, the US Atlantic coast from the Gulf of Maine to Florida, where satellite-tagged turtles, sharks and seals, acoustic receiver arrays, and migrating birds all overlap, along with offshore wind lease areas.</p>
+    <h3>Phase 1 is done when</h3>
+    <ol class="done">
+      <li>One command fills the global catalog and the Atlantic data from all three sources.</li>
+      <li>The map shows study footprints worldwide, with downloadable and metadata-only studies styled differently, plus tracks and detections in the pilot region.</li>
+      <li>Filters for species, source, date and access work, and each study shows its license, citation and contact.</li>
+      <li>A filtered export downloads one merged CSV with source, license and QC flags on each row.</li>
+      <li>An ingest report shows record counts and mapping errors per source.</li>
+    </ol>
+  </div>
+</section>
+
+<section>
+  <div class="wide">
+    <span class="eyebrow">Roadmap</span>
+    <h2>Two phases</h2>
+    <div class="roadmap">
+      <div><h3>Phase 1 · Researchers, public data</h3><ul><li>Cross-network catalog and map</li><li>Canonical model with shared QC</li><li>Merged export with licenses kept</li></ul></div>
+      <div class="next"><h3>Phase 2 · Teams with their own tags</h3><ul><li>Wildlife Computers, Lotek and Argos/Kinéis connectors</li><li>Scheduled live refresh</li><li>ThingsBoard for devices, alerts and dashboards</li><li>Export back to Movebank and Darwin Core</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="col">
+    <span class="eyebrow">Limits of the evidence</span>
+    <h2>What we could not confirm</h2>
+    <ul class="plain caveats">
+      <li>The strongest wording of the problem dates from 2016. Automated upload is now routine for many GPS collars, so the case rests on Argos/Kinéis data, cross-network combination and live use.</li>
+      <li>We found no study that measures how many hours researchers spend preparing data.</li>
+      <li>We found no documented duplicates between ATN and OBIS. It remains a risk, and the QC layer checks for it.</li>
+      <li>Evidence that fragmentation delays wind-energy permitting is thin so far.</li>
+    </ul>
+  </div>
+</section>
+
+<section>
+  <div class="col sources">
+    <span class="eyebrow">Sources</span>
+    <ol>
+      <li>Campbell, Urbano, Davidson, Dettki &amp; Cagnacci (2016). A plea for standards in reporting data collected by animal-borne electronic devices. Animal Biotelemetry 4:1. <a href="https://doi.org/10.1186/s40317-015-0096-x">doi.org/10.1186/s40317-015-0096-x</a></li>
+      <li>Sequeira et al. (2021). A standardisation framework for bio-logging data to advance ecological research and conservation. Methods in Ecology and Evolution 12:996–1007. <a href="https://doi.org/10.1111/2041-210X.13593">doi.org/10.1111/2041-210X.13593</a></li>
+      <li>Davidson et al. (2025). Establishing bio-logging data collections as dynamic archives of animal life on Earth. Nature Ecology &amp; Evolution 9:204–213. <a href="https://doi.org/10.1038/s41559-024-02585-4">doi.org/10.1038/s41559-024-02585-4</a></li>
+      <li>Urbano, Cagnacci &amp; Euromammals (2021). Data management and sharing for collaborative science: lessons learnt from the Euromammals initiative. Frontiers in Ecology and Evolution 9. <a href="https://doi.org/10.3389/fevo.2021.727023">doi.org/10.3389/fevo.2021.727023</a></li>
+      <li>IOOS Animal Telemetry Network. Regional workshops summary, 2017–2019. <a href="https://cdn.ioos.noaa.gov/media/2021/08/ATN-Regional-Workshops-Summary.pdf">cdn.ioos.noaa.gov/media/2021/08/ATN-Regional-Workshops-Summary.pdf</a></li>
+      <li>Kot et al. (2010). Spatio-temporal gap analysis of OBIS-SEAMAP project data. PLoS ONE 5:e12990. <a href="https://doi.org/10.1371/journal.pone.0012990">doi.org/10.1371/journal.pone.0012990</a></li>
+      <li>Movebank. Import supported data formats. <a href="https://www.movebank.org/cms/movebank-content/import-supported-formats">movebank.org/cms/movebank-content/import-supported-formats</a></li>
+      <li>Movebank. Create and manage live data feeds. <a href="https://www.movebank.org/cms/movebank-content/live-data-feeds">movebank.org/cms/movebank-content/live-data-feeds</a></li>
+      <li>Wildlife Computers. Data Portal and Kinéis Data Integration Quick Guide, v.202609. <a href="https://static.wildlifecomputers.com/Kineis-Data-Integration-Quick-Guide.pdf">static.wildlifecomputers.com/Kineis-Data-Integration-Quick-Guide.pdf</a></li>
+      <li>Lotek. Learn more about Lotek Web Services. <a href="https://lotek.com/lotek-web-service">lotek.com/lotek-web-service</a></li>
+    </ol>
+    <footer>animalcentral · phase 1 brief · prepared November 2026</footer>
+  </div>
+</section>
