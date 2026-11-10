@@ -1,0 +1,4 @@
+listen_addresses: "0.0.0.0:3000"
+postgres:
+  connection_string: "postgresql://animalcentral:animalcentral@db:5432/animalcentral"
+  auto_publish: false
