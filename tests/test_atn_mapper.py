@@ -73,3 +73,16 @@ def test_stanford_row_uses_row_level_animal_and_is_ssm():
 def test_missing_time_raises():
     with pytest.raises(ValueError):
         atn.map_event("k", {**ARGOS, "time": ""})
+
+
+def test_antimeridian_dataset_with_bad_deployment_point_has_no_footprint():
+    p = {**SEAL, "minLongitude": "-179.9", "maxLongitude": "179.9",
+         "attrs": {**SEAL["attrs"], "deployment_start_lon": "200.0"}}
+    (s,) = atn.map_dataset("x", p).study
+    assert s["footprint"] is None
+
+
+def test_user_row_leaves_tag_sensor_type_unset():
+    m = atn.map_event("k", {**ARGOS, "type": "User", "location_class": "nan", "error_radius": "NaN"})
+    assert m.tag[0]["sensor_type"] is None
+    assert atn.map_event("k", ARGOS).tag[0]["sensor_type"] == "argos"

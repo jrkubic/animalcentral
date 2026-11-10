@@ -14,7 +14,10 @@ def map_dataset(key: str, p: dict) -> Mapped:
         # Tracks crossing the antimeridian report a near-global longitude range. Use the deployment
         # point when there is one; otherwise the mapping runner fills the footprint from the events.
         lon, lat = to_float(a.get("deployment_start_lon")), to_float(a.get("deployment_start_lat"))
-        footprint = point_wkt(lon, lat) if lon is not None and lat is not None else None
+        try:
+            footprint = point_wkt(lon, lat) if lon is not None and lat is not None else None
+        except ValueError:  # a bad deployment point must not quarantine the study
+            footprint = None
     else:
         footprint = envelope_wkt(x0, p.get("minLatitude"), x1, p.get("maxLatitude"))
     return Mapped(study=[{
@@ -51,7 +54,8 @@ def map_event(key: str, p: dict) -> Mapped:
     return Mapped(
         individual=[{"uid": ind_uid, "study_uid": study_uid, "source_individual_id": animal, "scientific_name": sci}],
         tag=[{"uid": tag_uid, "source": "atn", "source_tag_id": p.get("ptt") or animal,
-              "sensor_type": "argos" if sensor in ("argos", "deployment") else sensor}],
+              # A User (deployment) row says nothing about the tag; None lets the merge keep the real type.
+              "sensor_type": None if sensor == "deployment" else sensor}],
         deployment=[{"uid": dep_uid, "individual_uid": ind_uid, "tag_uid": tag_uid,
                      "deploy_on": parse_ts(p.get("deploy_on"))}],
         event=[{"uid": f"atn:{key}", "deployment_uid": dep_uid, "study_uid": study_uid, "ts": ts,

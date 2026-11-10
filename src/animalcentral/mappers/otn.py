@@ -1,10 +1,23 @@
 """Maps OBIS (OTN node) datasets and occurrences to canonical rows."""
 from __future__ import annotations
 
+import re
+
 from animalcentral.mappers.common import Mapped, contact, parse_ts, point_wkt, require, to_float
 
 SOURCE = "obis_otn"
 _GEOMETRY_PREFIXES = ("POLYGON", "MULTIPOLYGON", "POINT")
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The OTN IPT template ends "... on INSERT DATE" (a few: "Accessed on - INSERT DATE").
+_INSERT_DATE_CLAUSE = re.compile(r"\s*(?:\bon\b\s*-?\s*)?INSERT DATE")
+
+
+def _citation(p: dict) -> str | None:
+    text = p.get("citation") or None
+    if text and "INSERT DATE" in text:
+        m = _DATE.match(p.get("updated") or "")
+        text = text.replace("INSERT DATE", m.group(0)) if m else _INSERT_DATE_CLAUSE.sub("", text)
+    return text
 
 
 def map_dataset(key: str, p: dict) -> Mapped:
@@ -16,7 +29,7 @@ def map_dataset(key: str, p: dict) -> Mapped:
         "uid": f"{SOURCE}:{key}", "source": SOURCE, "source_study_id": key, "title": p.get("title") or key,
         "contact": contact(name, c.get("email")), "license": p.get("intellectualrights") or None,
         "access": "public_download", "taxa": [], "footprint": footprint,
-        "citation": p.get("citation") or None, "url": p.get("url") or None,
+        "citation": _citation(p), "url": p.get("url") or None,
     }])
 
 
@@ -39,7 +52,8 @@ def map_occurrence(key: str, p: dict) -> Mapped:
     return Mapped(
         individual=[{"uid": ind_uid, "study_uid": study_uid, "source_individual_id": animal, "scientific_name": sci}],
         tag=[{"uid": tag_uid, "source": SOURCE, "source_tag_id": animal, "sensor_type": "acoustic"}],
-        deployment=[{"uid": dep_uid, "individual_uid": ind_uid, "tag_uid": tag_uid}],
+        deployment=[{"uid": dep_uid, "individual_uid": ind_uid, "tag_uid": tag_uid,
+                     "deploy_on": ts if sensor == "deployment" else None}],
         event=[{"uid": f"{SOURCE}:{key}", "deployment_uid": dep_uid, "study_uid": study_uid, "ts": ts,
                 "geom": point_wkt(p.get("decimalLongitude"), p.get("decimalLatitude")), "sensor_type": sensor,
                 "loc_quality": loc_quality, "loc_error_m": to_float(p.get("coordinateUncertaintyInMeters")),
