@@ -27,3 +27,10 @@ def test_put_records_upserts(db):
     db.commit()
     rows = db.execute("select payload from raw.record where source='atn'").fetchall()
     assert [r["payload"] for r in rows] == [{"a": 2}]
+
+
+def test_put_records_strips_nul_characters(db):
+    put_records(db, "atn", "dataset", [("d1", {"a\x00k": "a\x00b", "n": [{"x": "c\x00"}, 1]})], None)
+    db.commit()
+    (row,) = db.execute("select payload from raw.record").fetchall()
+    assert row["payload"] == {"ak": "ab", "n": [{"x": "c"}, 1]}

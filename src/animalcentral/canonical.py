@@ -17,24 +17,45 @@ COLUMNS: dict[str, list[str]] = {
 GEOMETRY_COLUMNS = {"footprint", "geom"}
 ORDER = ("study", "individual", "tag", "deployment", "event")
 DEFAULTS = {"taxa": [], "redistributable": True}
+# Parent rows shared by many events: a later blank value must not erase a known one.
+MERGED = {"individual", "tag", "deployment"}
 
 
 def _upsert_sql(table: str) -> str:
     cols = COLUMNS[table]
     values = ", ".join("ST_GeomFromText(%s, 4326)" if c in GEOMETRY_COLUMNS else "%s" for c in cols)
-    updates = ", ".join(f"{c} = excluded.{c}" for c in cols[1:])
+    if table in MERGED:
+        new = {c: f"coalesce(excluded.{c}, t.{c})" for c in cols[1:]}
+    else:
+        new = {c: f"excluded.{c}" for c in cols[1:]}
+    updates = ", ".join(f"{c} = {expr}" for c, expr in new.items())
     if table == "study":
         updates += ", updated_at = now()"
+    # Skip the update (no new row version) when nothing would change.
+    changed = " or ".join(f"t.{c} is distinct from {expr}" for c, expr in new.items())
     return (
-        f"insert into canonical.{table} ({', '.join(cols)}) values ({values}) "
-        f"on conflict (uid) do update set {updates}"
+        f"insert into canonical.{table} as t ({', '.join(cols)}) values ({values}) "
+        f"on conflict (uid) do update set {updates} where {changed}"
     )
+
+
+def _dedupe(table: str, rows: list[dict]) -> list[dict]:
+    """One row per uid. Parent tables merge: per column, the last non-None value wins."""
+    if table not in MERGED:
+        return list({row["uid"]: row for row in rows}.values())
+    merged: dict[str, dict] = {}
+    for row in rows:
+        into = merged.setdefault(row["uid"], {})
+        for c, v in row.items():
+            if v is not None or c not in into:
+                into[c] = v
+    return list(merged.values())
 
 
 def write(conn: psycopg.Connection, mapped: Mapped) -> None:
     with conn.cursor() as cur:
         for table in ORDER:
-            unique = {row["uid"]: row for row in getattr(mapped, table)}.values()
+            unique = _dedupe(table, getattr(mapped, table))
             if unique:
                 params = [tuple(row.get(c, DEFAULTS.get(c)) for c in COLUMNS[table]) for row in unique]
                 cur.executemany(_upsert_sql(table), params)
