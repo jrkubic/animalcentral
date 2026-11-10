@@ -15,6 +15,8 @@ UTC = timezone.utc
         ("2008-08-14 18:00:00.000", datetime(2008, 8, 14, 18, 0, 0, tzinfo=UTC)),
         ("2020-10-02 22:07:21", datetime(2020, 10, 2, 22, 7, 21, tzinfo=UTC)),
         ("2020-10-02T18:07:21-04:00", datetime(2020, 10, 2, 22, 7, 21, tzinfo=UTC)),
+        ("2022-08-22 16:28:53.091200", datetime(2022, 8, 22, 16, 28, 53, 91200, tzinfo=UTC)),
+        ("2011-06-18t03:37:50z", datetime(2011, 6, 18, 3, 37, 50, tzinfo=UTC)),
     ],
 )
 def test_parse_ts_normalises_to_utc(raw, expected):
@@ -27,7 +29,7 @@ def test_parse_ts_blank_is_none(raw):
 
 
 def test_parse_ts_rejects_time_ranges():
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="not a single ISO timestamp"):
         parse_ts("2020-10-02/2020-10-03")
 
 
@@ -37,6 +39,11 @@ def test_to_float():
     assert to_float("NaN") is None
     assert to_float("") is None
     assert to_float(None) is None
+
+
+@pytest.mark.parametrize("raw", [float("nan"), float("inf"), float("-inf"), "inf", "-Infinity", True, False])
+def test_to_float_rejects_non_finite_and_bool(raw):
+    assert to_float(raw) is None
 
 
 def test_point_wkt_validates_ranges():
@@ -52,6 +59,25 @@ def test_envelope_wkt():
     assert envelope_wkt(-70, 40, -60, 45) == "POLYGON((-70.0 40.0,-60.0 40.0,-60.0 45.0,-70.0 45.0,-70.0 40.0))"
     assert envelope_wkt(-70, 40, -70, 40) == "POINT(-70.0 40.0)"
     assert envelope_wkt(None, 40, -60, 45) is None
+
+
+def test_envelope_wkt_degenerate_dimension_is_line():
+    assert envelope_wkt(-70, 40, -70, 45) == "LINESTRING(-70.0 40.0,-70.0 45.0)"
+    assert envelope_wkt(-70, 40, -60, 40) == "LINESTRING(-70.0 40.0,-60.0 40.0)"
+
+
+@pytest.mark.parametrize(
+    "extent",
+    [
+        (-200, 40, -60, 45),  # lon out of range
+        (-70, 40, -60, 95),  # lat out of range
+        (-60, 40, -70, 45),  # min lon > max lon
+        (-70, 45, -60, 40),  # min lat > max lat
+        (-200, 40, -200, 40),  # out-of-range point must not raise
+    ],
+)
+def test_envelope_wkt_bad_extent_is_none(extent):
+    assert envelope_wkt(*extent) is None
 
 
 def test_contact():

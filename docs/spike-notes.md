@@ -55,7 +55,7 @@ Step 3 was **not run**. Jake hasn't put a Movebank account in `.env` yet. `scrip
 - [ ] (a) List the study attribute names. Confirm that `id, name, license_type, main_location_lat, main_location_long, taxon_ids, timestamp_first_deployed_location, timestamp_last_deployed_location, principal_investigator_name, contact_person_name, citation, i_have_download_access, i_can_see_data, is_test, number_of_deployed_locations` all exist, and whether `taxon_ids` holds names.
 - [ ] (b) Find the sensor type ids for gps, argos-doppler-shift, radio-transmitter and solar-geolocator.
 - [ ] (c) Record the exact license handshake: what the first response looks like, and whether `license-md5` alone is enough or the cookie from the first call is also needed.
-- [ ] (d) Record the timestamp format.
+- [ ] (d) Record the timestamp format, and confirm that timestamps are UTC.
 - [ ] (e) Record the actual `license_type` values. The plan assumes `CC_0, CC_BY, CC_BY_NC, CUSTOM`.
 - [ ] (f) Check whether `entity_type=event` returns only records inside deployments, or also pre- and post-deployment records. If both, request deployed records only, or add a QC flag.
 

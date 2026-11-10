@@ -1,6 +1,7 @@
 """Pure helpers shared by all mappers. No database or network access here."""
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
@@ -35,22 +36,24 @@ def parse_ts(value: Any) -> datetime | None:
     if text.lower() in _BLANK:
         return None
     if "/" in text:
-        raise ValueError(f"time range, not a single timestamp: {text!r}")
-    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        raise ValueError(f"not a single ISO timestamp: {text!r}")
+    parsed = datetime.fromisoformat(text.upper().replace("Z", "+00:00"))
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
 
 
 def to_float(value: Any) -> float | None:
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip()
-    if text.lower() in _BLANK:
-        return None
-    return float(text)
+        result = float(value)
+    else:
+        text = str(value).strip()
+        if text.lower() in _BLANK:
+            return None
+        result = float(text)
+    return result if math.isfinite(result) else None
 
 
 def point_wkt(lon: Any, lat: Any) -> str:
@@ -63,12 +66,20 @@ def point_wkt(lon: Any, lat: Any) -> str:
 
 
 def envelope_wkt(min_lon: Any, min_lat: Any, max_lon: Any, max_lat: Any) -> str | None:
+    """Bounding box as WKT. Returns None for a missing or invalid extent rather than raising,
+    so one bad extent never quarantines a whole study (the footprint is filled from events later)."""
     vals = [to_float(v) for v in (min_lon, min_lat, max_lon, max_lat)]
     if any(v is None for v in vals):
         return None
     x0, y0, x1, y1 = vals
+    if not all(-180 <= x <= 180 for x in (x0, x1)) or not all(-90 <= y <= 90 for y in (y0, y1)):
+        return None
+    if x0 > x1 or y0 > y1:
+        return None
     if x0 == x1 and y0 == y1:
         return point_wkt(x0, y0)
+    if x0 == x1 or y0 == y1:
+        return f"LINESTRING({x0} {y0},{x1} {y1})"
     return f"POLYGON(({x0} {y0},{x1} {y0},{x1} {y1},{x0} {y1},{x0} {y0}))"
 
 
