@@ -26,6 +26,10 @@ log = logging.getLogger(__name__)
 CATALOG_VARS = "datasetID,title,institution,minLongitude,maxLongitude,minLatitude,maxLatitude,minTime,maxTime,infoUrl"
 WANTED_VARS = ["time", "latitude", "longitude", "type", "location_class", "error_radius", "ptt",
                "genus", "species", "common_name", "topp_id"]
+# Datasets without these (e.g. ioos_atn_contacts) reject the lat/lon constraint with HTTP 400.
+POSITION_VARS = {"time", "latitude", "longitude"}
+# The identity of an event row; other columns may change with WANTED_VARS without changing the key.
+KEY_FIELDS = ("time", "latitude", "longitude", "topp_id", "ptt", "type", "location_class")
 
 
 def parse_erddap_csv(text: str) -> list[dict[str, str]]:
@@ -72,7 +76,8 @@ def fetch_events(http: Http, dataset_id: str, variables: list[str], bbox=PILOT_B
 
 
 def event_key(dataset_id: str, row: dict) -> str:
-    digest = hashlib.sha1(json.dumps(row, sort_keys=True).encode("utf-8")).hexdigest()[:20]
+    ident = {k: row.get(k, "") for k in KEY_FIELDS}
+    digest = hashlib.sha1(json.dumps(ident, sort_keys=True).encode("utf-8")).hexdigest()[:20]
     return f"{dataset_id}:{digest}"
 
 
@@ -87,12 +92,13 @@ def overlaps(p: dict, bbox) -> bool:
 def ingest_catalog(conn: psycopg.Connection, http: Http, run_id: int) -> int:
     n = 0
     for row in fetch_catalog(http):
-        ds = row["datasetID"]
-        if get_cursor(conn, "atn", f"info:{ds}") == row.get("maxTime"):
+        ds, marker = row["datasetID"], row.get("maxTime") or ""
+        if marker and get_cursor(conn, "atn", f"info:{ds}") == marker:
             continue
         info = fetch_info(http, ds)
         put_records(conn, "atn", "dataset", [(ds, {**row, **info})], run_id)
-        set_cursor(conn, "atn", f"info:{ds}", row.get("maxTime") or "")
+        if marker:
+            set_cursor(conn, "atn", f"info:{ds}", marker)
         conn.commit()
         n += 1
     return n
@@ -106,17 +112,24 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     total = 0
     for d in datasets:
         ds, p = d["source_key"], d["payload"]
-        if not overlaps(p, bbox) or get_cursor(conn, "atn", f"events:{ds}") == p.get("maxTime"):
+        if not POSITION_VARS.issubset(p.get("variables") or []) or not overlaps(p, bbox):
+            continue
+        marker = p.get("maxTime") or ""
+        if marker and get_cursor(conn, "atn", f"events:{ds}") == marker:
             continue
         attrs = p.get("attrs", {})
         ctx = {"dataset_id": ds, "animal_id": attrs.get("animal_id", ""),
                "animal_scientific_name": attrs.get("animal_scientific_name", ""),
                "license": attrs.get("license", ""), "deploy_on": attrs.get("deployment_start_datetime", "")}
-        rows = fetch_events(http, ds, p.get("variables", []), bbox)
-        if limit is not None:
-            rows = rows[: max(0, limit - total)]
+        try:
+            fetched = fetch_events(http, ds, p.get("variables", []), bbox)
+        except HttpError as exc:
+            log.warning("atn %s: skipped, %s", ds, exc)
+            continue
+        rows = fetched if limit is None else fetched[: max(0, limit - total)]
         put_records(conn, "atn", "event", [(event_key(ds, r), {**r, **ctx}) for r in rows], run_id)
-        set_cursor(conn, "atn", f"events:{ds}", p.get("maxTime") or "")
+        if marker and len(rows) == len(fetched):  # a cut-short dataset is fetched again next run
+            set_cursor(conn, "atn", f"events:{ds}", marker)
         conn.commit()
         total += len(rows)
         log.info("atn %s: %d rows in pilot box", ds, len(rows))

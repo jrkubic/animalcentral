@@ -72,7 +72,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
         ds, p = d["source_key"], d["payload"]
         if not _overlaps(extent_bbox(p.get("extent")), bbox):
             continue
-        if get_cursor(conn, SOURCE, f"events:{ds}") == (p.get("updated") or ""):
+        marker = p.get("updated") or ""
+        if marker and get_cursor(conn, SOURCE, f"events:{ds}") == marker:
             continue
         for page in iter_occurrences(http, ds, bbox):
             if limit is not None:
@@ -81,7 +82,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             conn.commit()
             if limit is not None and total >= limit:
                 return total
-        set_cursor(conn, SOURCE, f"events:{ds}", p.get("updated") or "")
+        if marker:
+            set_cursor(conn, SOURCE, f"events:{ds}", marker)
         conn.commit()
         log.info("obis_otn %s: done, %d occurrences so far", ds, total)
     return total

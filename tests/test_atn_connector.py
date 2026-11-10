@@ -73,3 +73,10 @@ def test_bbox_overlap_handles_missing_and_wrapped():
     assert not atn.overlaps({"minLongitude": "-170", "maxLongitude": "-160", "minLatitude": "60",
                              "maxLatitude": "70"}, (-82, 24, -65, 46))
     assert atn.overlaps({"minLongitude": "NaN"}, (-82, 24, -65, 46))
+
+
+def test_event_key_ignores_non_identity_columns():
+    row = {"time": "t", "latitude": "1", "longitude": "2", "topp_id": "5"}
+    assert atn.event_key("d1", row) == atn.event_key("d1", {**row, "error_radius": "500", "common_name": "x"})
+    assert atn.event_key("d1", row) != atn.event_key("d1", {**row, "topp_id": "6"})
+    assert atn.event_key("d1", row).startswith("d1:")
