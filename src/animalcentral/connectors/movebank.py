@@ -12,7 +12,7 @@ import logging
 from typing import Callable
 
 from animalcentral.config import MOVEBANK_API, PILOT_BBOX, in_bbox
-from animalcentral.http import Http
+from animalcentral.http import Http, HttpError
 from animalcentral.mappers.common import to_float
 from animalcentral.ops import get_cursor, set_cursor
 from animalcentral.raw import put_records
@@ -110,6 +110,9 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             rows = fetch_events(http, sid, accept_license=accept_licenses, on_accept=remember)
         except LicenseNotAccepted:
             needs_license.append(sid)
+            continue
+        except HttpError as exc:
+            log.warning("movebank study %s: skipped, %s", sid, exc)
             continue
         fetched = clip_rows(rows, bbox)
         rows = fetched if limit is None else fetched[: max(0, limit - total)]

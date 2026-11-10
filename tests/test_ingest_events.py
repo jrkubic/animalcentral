@@ -1,10 +1,11 @@
-"""ingest_events for the ATN and OBIS connectors, against the test DB with mocked HTTP."""
+"""ingest_events for the ATN, OBIS and Movebank connectors, against the test DB with mocked HTTP."""
 import functools
+import hashlib
 import re
 
 import pytest
 
-from animalcentral.connectors import atn, obis
+from animalcentral.connectors import atn, movebank, obis
 from animalcentral.http import Http
 from animalcentral.ops import get_cursor
 from animalcentral.raw import put_records
@@ -143,3 +144,87 @@ def test_obis_empty_updated_is_never_stored(db, httpx_mock, small_pages):
     assert get_cursor(db, obis.SOURCE, "events:d1") is None
     occ_pages(httpx_mock)
     assert obis.ingest_events(db, http(), None) == 5
+
+
+MB_STUDY = {"id": "42", "name": "Osprey (synthetic fixture)", "license_type": "CC_BY", "i_have_download_access": "true",
+            "is_test": "false", "main_location_long": "-75.1", "main_location_lat": "39.2",
+            "number_of_deployed_locations": "4", "timestamp_last_deployed_location": "2019-09-01 12:00:00.000"}
+MB_EVENTS = (
+    "event_id,timestamp,location_long,location_lat,individual_local_identifier,tag_local_identifier,"
+    "individual_taxon_canonical_name,sensor_type_id,argos_lc\n"
+    "101,2019-05-01 12:00:00.000,-75.1,39.2,osprey-1,tag-9,Pandion haliaetus,653,\n"
+    "102,2019-05-01 13:00:00.000,,,osprey-1,tag-9,Pandion haliaetus,653,\n"
+    "103,2019-05-09 13:00:00.000,-58.0,-3.1,osprey-1,tag-9,Pandion haliaetus,653,\n"
+    "104,2019-05-02 12:00:00.000,-75.3,39.0,osprey-1,tag-9,Pandion haliaetus,653,\n"
+)
+MB_LICENSE = "<html><body>License terms: cite the study owner (synthetic fixture)</body></html>"
+
+
+def mb_url(study_id):
+    return re.compile(rf"https://www\.movebank\.org/movebank/service/direct-read\?.*study_id={study_id}&.*")
+
+
+def seed_studies(db, studies):
+    put_records(db, movebank.SOURCE, "study", [(s["id"], s) for s in studies], None)
+    db.commit()
+
+
+def licenses(db):
+    return db.execute("select study_id, md5, terms from ops.accepted_license").fetchall()
+
+
+def test_movebank_limited_run_does_not_set_cursor(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None, limit=1) == 1
+    assert get_cursor(db, movebank.SOURCE, "events:42") is None
+    assert movebank.ingest_events(db, http(), None) == 2  # the full run fetches it again
+    assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
+    assert movebank.ingest_events(db, http(), None) == 0  # unchanged since: skipped, no request
+    assert len(httpx_mock.get_requests()) == 2
+    assert count(db, movebank.SOURCE, "event") == 2
+
+
+def test_movebank_empty_marker_is_never_stored(db, httpx_mock):
+    seed_studies(db, [{**MB_STUDY, "timestamp_last_deployed_location": ""}])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None) == 2
+    assert get_cursor(db, movebank.SOURCE, "events:42") is None
+    assert movebank.ingest_events(db, http(), None) == 2
+    assert len(httpx_mock.get_requests()) == 2
+
+
+def test_movebank_license_is_skipped_without_accept(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_LICENSE)
+    assert movebank.ingest_events(db, http(), None, accept_licenses=False) == 0
+    assert licenses(db) == []
+    assert count(db, movebank.SOURCE, "event") == 0
+    assert get_cursor(db, movebank.SOURCE, "events:42") is None
+    (req,) = httpx_mock.get_requests()
+    assert "license-md5" not in req.url.params
+
+
+def test_movebank_license_is_stored_when_accepted(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_LICENSE)
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None, accept_licenses=True) == 2
+    md5 = hashlib.md5(MB_LICENSE.encode("utf-8")).hexdigest()
+    assert licenses(db) == [{"study_id": "42", "md5": md5, "terms": MB_LICENSE}]
+    assert httpx_mock.get_requests()[1].url.params["license-md5"] == md5
+    assert count(db, movebank.SOURCE, "event") == 2
+    payload = db.execute("select payload from raw.record where source = 'movebank' and source_key = '101'"
+                         ).fetchone()["payload"]
+    assert payload["study_id"] == "42" and payload["license"] == "CC_BY"
+
+
+def test_movebank_http_error_on_one_study_does_not_stop_the_run(db, httpx_mock):
+    seed_studies(db, [{**MB_STUDY, "id": "41"}, MB_STUDY])
+    httpx_mock.add_response(url=mb_url("41"), status_code=400, text="bad request")
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None) == 2
+    assert get_cursor(db, movebank.SOURCE, "events:41") is None
+    assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
