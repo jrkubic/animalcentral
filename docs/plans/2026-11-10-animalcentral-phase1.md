@@ -2360,7 +2360,7 @@ update canonical.study s set
 from (
   select study_uid,
          array_agg(distinct scientific_name) filter (where scientific_name is not null) as taxa,
-         min(ts) as t0, max(ts) as t1, ST_Envelope(ST_Collect(geom)) as extent
+         min(ts) as t0, max(ts) as t1, ST_SetSRID(ST_Extent(geom)::geometry, 4326) as extent
   from canonical.event group by study_uid
 ) agg
 where agg.study_uid = s.uid
@@ -2591,8 +2591,8 @@ def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEE
             DUPLICATE, {"window": f"{DUP_WINDOW_SECONDS} seconds", "dist": DUP_DISTANCE_M}
         ).rowcount,
     }
-    conn.execute("refresh materialized view tiles.tracks")
-    conn.execute("refresh materialized view tiles.receiver_detections")
+    conn.execute("refresh materialized view concurrently tiles.tracks")
+    conn.execute("refresh materialized view concurrently tiles.receiver_detections")
     conn.commit()
     return counts
 ```
