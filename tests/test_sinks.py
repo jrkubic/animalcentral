@@ -34,3 +34,20 @@ def test_csv_sink_converts_timestamps_to_utc():
     buf = io.StringIO()
     CsvSink(buf).write([row])
     assert list(csv.DictReader(io.StringIO(buf.getvalue())))[0]["timestamp"] == "2020-06-01 12:00:00.000"
+
+
+def test_csv_sink_header_written_once_across_writes():
+    buf = io.StringIO()
+    sink = CsvSink(buf)
+    sink.write([ROW])
+    sink.write([ROW, ROW])
+    sink.close()
+    lines = buf.getvalue().splitlines()
+    assert len(lines) == 4 and sum(line.startswith("event-id,") for line in lines) == 1
+
+
+def test_csv_sink_is_a_context_manager_and_leaves_stream_open():
+    buf = io.StringIO()
+    with CsvSink(buf) as sink:
+        sink.write([ROW])
+    assert not buf.closed and buf.getvalue().count(chr(10)) == 2

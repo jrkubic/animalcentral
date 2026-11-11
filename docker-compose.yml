@@ -5,6 +5,7 @@ services:
       POSTGRES_USER: animalcentral
       POSTGRES_PASSWORD: animalcentral
       POSTGRES_DB: animalcentral
+    shm_size: 1g  # parallel vacuum / hash joins at millions of rows exhaust the 64MB default
     ports: ["127.0.0.1:5433:5432"]
     volumes:
       - pgdata:/var/lib/postgresql/data

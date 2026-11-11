@@ -21,6 +21,8 @@ EXPORT_COLUMNS = [
 class Sink(Protocol):
     def write(self, events: Iterable[Mapping[str, Any]]) -> int: ...
 
+    def close(self) -> None: ...
+
 
 def _cell(value: Any) -> str:
     if value is None:
@@ -35,13 +37,24 @@ def _cell(value: Any) -> str:
 
 
 class CsvSink:
+    """Writes the header on construction, then rows on each write(). May be written to repeatedly."""
+
     def __init__(self, stream: TextIO):
-        self._writer = csv.writer(stream, lineterminator="\n")
+        self._writer = csv.writer(stream, lineterminator=chr(10))
+        self._writer.writerow([name for name, _ in EXPORT_COLUMNS])
 
     def write(self, events: Iterable[Mapping[str, Any]]) -> int:
-        self._writer.writerow([name for name, _ in EXPORT_COLUMNS])
         n = 0
         for e in events:
             self._writer.writerow([_cell(e.get(key)) for _, key in EXPORT_COLUMNS])
             n += 1
         return n
+
+    def close(self) -> None:
+        """Nothing to release: the caller owns the stream."""
+
+    def __enter__(self) -> "CsvSink":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
