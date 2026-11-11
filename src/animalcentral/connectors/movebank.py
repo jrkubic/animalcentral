@@ -9,7 +9,8 @@ import csv
 import hashlib
 import io
 import logging
-from typing import Callable
+from itertools import islice
+from typing import Callable, Iterable, Iterator
 
 from animalcentral.config import MOVEBANK_API, PILOT_BBOX, in_bbox
 from animalcentral.http import Http, HttpError
@@ -35,42 +36,71 @@ class LicenseNotAccepted(RuntimeError):
     pass
 
 
-def parse_csv(text: str) -> list[dict[str, str]]:
-    return list(csv.DictReader(io.StringIO(text)))
+class MovebankUnexpectedResponse(RuntimeError):
+    """Movebank answered with something that is neither event data, an empty body nor license terms."""
+
+
+def parse_csv(text: str) -> Iterator[dict[str, str]]:
+    """Lazily parse CSV text, so a large study is never held as a list of dicts."""
+    yield from csv.DictReader(io.StringIO(text))
 
 
 def _has_column(text: str, column: str) -> bool:
-    first = text.split("\n", 1)[0]
+    first = text.split("\n", 1)[0].lstrip("\ufeff")
     return column in [c.strip().strip('"') for c in first.split(",")]
 
 
 def fetch_studies(http: Http) -> list[dict[str, str]]:
     text = http.get(MOVEBANK_API, params={"entity_type": "study", "attributes": ",".join(STUDY_ATTRS)}).text
-    return parse_csv(text)
+    return list(parse_csv(text))
+
+
+def _classify(text: str) -> str:
+    """'data', 'blank', 'license' or 'other'. Movebank answers every download, even CC_0, with a license page first."""
+    if _has_column(text, "event_id"):
+        return "data"
+    if not text.strip():
+        return "blank"
+    if "license terms" in text.lower():
+        return "license"
+    return "other"
+
+
+def _unexpected(study_id: str, text: str, what: str) -> MovebankUnexpectedResponse:
+    snippet = " ".join(text.split())[:200]
+    return MovebankUnexpectedResponse(f"Movebank study {study_id}: {what}: {snippet!r}")
 
 
 def fetch_events(http: Http, study_id: str, *, accept_license: bool,
-                 on_accept: Callable[[str, str], None]) -> list[dict[str, str]]:
+                 on_accept: Callable[[str, str], None]) -> Iterator[dict[str, str]]:
+    """Return the study's event rows lazily. The HTTP work and the response checks happen before this returns."""
     params = {"entity_type": "event", "study_id": study_id, "attributes": ",".join(EVENT_ATTRS)}
-    text = http.get(MOVEBANK_API, params=params).text
-    if not _has_column(text, "event_id"):  # Movebank returned license terms instead of data
+    resp = http.get(MOVEBANK_API, params=params)
+    text, kind = resp.text, _classify(resp.text)
+    if kind == "license":
         if not accept_license:
             raise LicenseNotAccepted(study_id)
-        md5 = hashlib.md5(text.encode("utf-8")).hexdigest()
-        on_accept(md5, text)
-        text = http.get(MOVEBANK_API, params={**params, "license-md5": md5}).text
-        if not _has_column(text, "event_id"):
-            raise RuntimeError(f"Movebank study {study_id}: license accepted but no data returned")
+        md5 = hashlib.md5(resp.content).hexdigest()  # over the bytes Movebank sent, not decoded text
+        terms = text
+        resp = http.get(MOVEBANK_API, params={**params, "license-md5": md5})
+        text, kind = resp.text, _classify(resp.text)
+        if kind == "license":
+            raise _unexpected(study_id, text, "license page again after accepting")
+        if kind == "other":
+            raise _unexpected(study_id, text, "unexpected response after accepting the license")
+        on_accept(md5, terms)  # only now is the acceptance known to have worked
+    elif kind == "other":
+        raise _unexpected(study_id, text, "unexpected response")
+    if kind == "blank":
+        return iter(())
     return parse_csv(text)
 
 
-def clip_rows(rows: list[dict], bbox) -> list[dict]:
-    out = []
+def clip_rows(rows: Iterable[dict], bbox) -> Iterator[dict]:
     for r in rows:
         lon, lat = to_float(r.get("location_long")), to_float(r.get("location_lat"))
         if lon is not None and lat is not None and in_bbox(lon, lat, bbox):
-            out.append(r)
-    return out
+            yield r
 
 
 def selected_for_events(s: dict, bbox, max_locations: int) -> bool:
@@ -91,7 +121,12 @@ def ingest_catalog(conn, http: Http, run_id: int) -> int:
 
 
 def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int | None = None,
-                  accept_licenses: bool = False, max_locations: int = 2_000_000) -> int:
+                  accept_licenses: bool = False, max_locations: int = 250_000) -> int:
+    """Fetch events for studies selected from the catalog.
+
+    Studies are selected by their main location only: a study whose main location is outside the box
+    is never fetched, even if some of its fixes fall inside.
+    """
     studies = [r["payload"] for r in conn.execute(
         "select payload from raw.record where source = %s and kind = 'study' order by source_key", (SOURCE,))]
     total, needs_license = 0, []
@@ -111,14 +146,20 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
         except LicenseNotAccepted:
             needs_license.append(sid)
             continue
-        except HttpError as exc:
+        except (HttpError, MovebankUnexpectedResponse) as exc:
             log.warning("movebank study %s: skipped, %s", sid, exc)
             continue
-        fetched = clip_rows(rows, bbox)
-        rows = fetched if limit is None else fetched[: max(0, limit - total)]
+        clipped = clip_rows(rows, bbox)
+        if limit is None:
+            rows, truncated = list(clipped), False
+        else:  # materialise only what is stored, plus one row to learn whether the limit cut the fetch
+            room = max(0, limit - total)
+            rows = list(islice(clipped, room + 1))
+            truncated = len(rows) > room
+            rows = rows[:room]
         ctx = {"study_id": sid, "license": s.get("license_type") or ""}
         total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in rows], run_id)
-        if marker and len(rows) == len(fetched):  # only a complete fetch advances the cursor
+        if marker and not truncated:  # only a complete fetch advances the cursor
             set_cursor(conn, SOURCE, f"events:{sid}", marker)
         conn.commit()
         if limit is not None and total >= limit:

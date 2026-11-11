@@ -228,3 +228,19 @@ def test_movebank_http_error_on_one_study_does_not_stop_the_run(db, httpx_mock):
     assert movebank.ingest_events(db, http(), None) == 2
     assert get_cursor(db, movebank.SOURCE, "events:41") is None
     assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
+
+
+def test_movebank_unexpected_response_on_one_study_does_not_stop_the_run(db, httpx_mock):
+    seed_studies(db, [{**MB_STUDY, "id": "41"}, MB_STUDY])
+    httpx_mock.add_response(url=mb_url("41"), text="<html>down for maintenance (synthetic fixture)</html>")
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None) == 2
+    assert get_cursor(db, movebank.SOURCE, "events:41") is None
+    assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
+
+
+def test_movebank_limit_exactly_equal_to_clipped_rows_still_sets_cursor(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None, limit=2) == 2  # both in-box rows fit: not truncated
+    assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
