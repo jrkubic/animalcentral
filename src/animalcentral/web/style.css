@@ -22,3 +22,5 @@ select, input[type=number] { font: inherit; padding: 4px 6px; color: var(--ink);
 .popup dd { margin: 0; }
 .popup .warn { color: #9a3412; font-weight: 600; }
 @media (max-width: 700px) { body { grid-template-columns: 1fr; grid-template-rows: auto 60vh; } }
+.popup .note { margin: 0 0 4px; font-size: 12px; color: var(--accent); }
+.popup .others { font-size: 12px; }

@@ -24,14 +24,17 @@ function filters() {
   const startYear = parseInt($("start").value, 10);
   const endYear = parseInt($("end").value, 10);
   return {
-    sources, species: $("species").value, access: $("access").value,
+    sources, species: $("species").value, access: $("access").value, startYear, endYear,
     start: Number.isFinite(startYear) ? Date.UTC(startYear, 0, 1) / 1000 : null,
     end: Number.isFinite(endYear) ? Date.UTC(endYear + 1, 0, 1) / 1000 : null,
   };
 }
 
+// Species matching is exact and case-sensitive on the map; the dropdown only offers names as stored.
 // kind "study": taxa is a "|"-joined string; kind "track": scientific_name is one name.
 function expression(kind, f) {
+  // Tracks and detections only come from downloadable studies, so a metadata-only view has none.
+  if (kind === "track" && f.access === "metadata_only") return ["in", ["get", "source"], ["literal", []]];
   const all = ["all", ["in", ["get", "source"], ["literal", f.sources]]];
   if (f.species) {
     all.push(kind === "study"
@@ -77,21 +80,46 @@ function updateExport() {
   const params = new URLSearchParams({ bbox });
   f.sources.forEach((s) => params.append("source", s));
   if (f.species) params.set("species", f.species);
-  if ($("start").value) params.set("start", `${String($("start").value).padStart(4, "0")}-01-01`);
-  if ($("end").value) params.set("end", `${String($("end").value).padStart(4, "0")}-12-31`);
+  // Same parsed integers as the map filter; blank or non-numeric input adds no date limit.
+  if (Number.isFinite(f.startYear)) params.set("start", `${String(f.startYear).padStart(4, "0")}-01-01`);
+  if (Number.isFinite(f.endYear)) params.set("end", `${String(f.endYear).padStart(4, "0")}-12-31`);
   $("export").href = `/api/export.csv?${params}`;
 }
 
-async function showStudy(e) {
-  const uid = e.features[0].properties.uid;
-  const popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(e.lngLat).setHTML("Loading...").addTo(map);
-  try {
-    const r = await fetch(`/api/studies/${encodeURIComponent(uid)}`);
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const s = await r.json();
-    const open = s.access === "public_download";
-    const restricted = s.redistributable === false;
-    popup.setHTML(`<div class="popup"><h3>${esc(s.title)}</h3><dl>
+const STUDY_LAYERS = ["study-fill", "study-outline-download", "study-outline-meta", "study-point"];
+const FEATURE_LAYERS = ["detections", "tracks"]; // drawn above footprints, so they win clicks
+const HIT = 5; // px of click tolerance either side; thin lines and dots are hard to hit exactly
+
+function hits(point) {
+  const box = [[point.x - HIT, point.y - HIT], [point.x + HIT, point.y + HIT]];
+  const query = (layers) => map.queryRenderedFeatures(box, { layers });
+  const features = query(FEATURE_LAYERS);
+  if (features.length) return { features, studies: [] };
+  const seen = new Map(); // a footprint can come back once per layer and per tile; keep one per study uid
+  for (const f of query(STUDY_LAYERS)) if (!seen.has(f.properties.uid)) seen.set(f.properties.uid, f.properties);
+  return { features: [], studies: [...seen.values()] };
+}
+
+const fmtDate = (t) => (t === null || t === undefined ? "?" : new Date(t * 1000).toISOString().slice(0, 10));
+
+// One line about the clicked track or receiver detection, shown above its study.
+function featureNote(p) {
+  const range = `${fmtDate(p.t_start)} to ${fmtDate(p.t_end)}`;
+  if (p.n_detections !== undefined) {
+    return `Receiver: ${p.n_detections} detections of ${p.scientific_name || "unidentified species"}, ` +
+           `${p.n_individuals} animals, ${range}`;
+  }
+  return `Track: ${p.scientific_name || "unidentified species"}, ${p.sensor_type}, ${p.n_points} points, ${range}`;
+}
+
+async function studyHtml(uid, note, others) {
+  const r = await fetch(`/api/studies/${encodeURIComponent(uid)}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const s = await r.json();
+  const open = s.access === "public_download";
+  const restricted = s.redistributable === false;
+  return `<div class="popup"><h3>${esc(s.title)}</h3>
+      ${note ? `<p class="note">${esc(note)}</p>` : ""}<dl>
       <dt>Source</dt><dd>${esc(s.source)}</dd>
       <dt>Access</dt><dd>${open ? "Data downloadable" : "Metadata only"}</dd>
       <dt>Species</dt><dd>${esc((s.taxa || []).join(", "))}</dd>
@@ -102,11 +130,52 @@ async function showStudy(e) {
       <dt>Loaded</dt><dd>${s.n_events} points, ${s.n_flagged} flagged</dd></dl>
       ${restricted ? `<p class="warn">License restricts redistribution; excluded from export unless include_restricted.</p>` : ""}
       ${/^https?:\/\//.test(s.url || "") ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">Open at source</a></p>` : ""}
-      ${s.n_events && !restricted ? `<p><a href="/api/export.csv?study=${encodeURIComponent(uid)}">Download this study's points</a></p>` : ""}</div>`);
+      ${s.n_events && !restricted ? `<p><a href="/api/export.csv?study=${encodeURIComponent(uid)}">Download this study's points</a></p>` : ""}
+      ${others.length ? `<p class="others">Also here: ${others.map((o) =>
+        `<a href="#" data-uid="${esc(o.uid)}">${esc(o.title)}</a>`).join(", ")}</p>` : ""}</div>`;
+}
+
+let popup = null;
+
+// Fill a popup with one study. Other studies under the click become links that swap into the same popup,
+// and the study being replaced becomes a link in turn.
+async function render(p, uid, note, others) {
+  try {
+    const html = await studyHtml(uid, note, others);
+    if (popup !== p) return; // a newer click replaced this popup while the fetch ran
+    p.setHTML(html);
+    const title = p.getElement().querySelector("h3").textContent;
+    p.getElement().querySelectorAll("a[data-uid]").forEach((a) => a.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      const next = a.dataset.uid;
+      render(p, next, note, others.filter((o) => o.uid !== next).concat([{ uid, title }]));
+    }));
   } catch (err) {
-    popup.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
+    if (popup === p) p.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
   }
 }
+
+function showStudy(uid, lngLat, note = "", others = []) {
+  popup?.remove();
+  popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(lngLat).setHTML("Loading...").addTo(map);
+  return render(popup, uid, note, others);
+}
+
+// One click handler for every layer: tracks and receivers first, otherwise all footprints under the cursor.
+map.on("click", (e) => {
+  const { features, studies } = hits(e.point);
+  if (features.length) {
+    const p = features[0].properties;
+    showStudy(p.study_uid, e.lngLat, featureNote(p));
+  } else if (studies.length) {
+    showStudy(studies[0].uid, e.lngLat, "", studies.slice(1).map((o) => ({ uid: o.uid, title: o.title })));
+  }
+});
+map.on("mousemove", (e) => {
+  if (!map.getLayer("detections")) return;
+  const { features, studies } = hits(e.point);
+  map.getCanvas().style.cursor = features.length || studies.length ? "pointer" : "";
+});
 
 map.on("load", async () => {
   map.addSource("studies", { type: "vector", url: `${TILES}/study_footprints` });
@@ -125,11 +194,6 @@ map.on("load", async () => {
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
-  for (const id of ["study-fill", "study-outline-download", "study-outline-meta", "study-point"]) {
-    map.on("click", id, showStudy);
-    map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
-    map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
-  }
   document.querySelectorAll("#panel select, #panel input").forEach((el) => el.addEventListener("change", apply));
   map.on("moveend", updateExport);
   apply();
