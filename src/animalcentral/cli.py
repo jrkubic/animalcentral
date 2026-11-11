@@ -39,48 +39,76 @@ def _http_for(source: str) -> Http:
 
 
 def _counts_text(skips: Skips) -> str:
-    return ", ".join(f"{k}={n}" for k, n in sorted(skips.counts().items()))
+    return ", ".join(f"{k}={n}" for k, n in sorted(skips.counts().items()) if k not in Skips.NOTE_KINDS)
+
+
+def _listed(details: list[str]) -> str:
+    more = f" and {len(details) - SKIP_DETAILS_SHOWN} more" if len(details) > SKIP_DETAILS_SHOWN else ""
+    return f"{', '.join(details[:SKIP_DETAILS_SHOWN])}{more}"
 
 
 def _skip_message(skips: Skips) -> str:
-    """'skipped 3: license=2, size=1 (license: 40, 41; size: 50 (900000))' for the run's message column."""
+    """'skipped 3: license=2, size=1 (license: 40, 41; size: 50 (900000)); not tracks: a, b' for the message column.
+
+    Skips count as errors; notes (kinds in Skips.NOTE_KINDS) are listed after them and are not errors.
+    """
     by_kind: dict[str, list[str]] = {}
     for kind, detail in skips.items:
         by_kind.setdefault(kind, []).append(detail)
     parts = []
-    for kind, details in sorted(by_kind.items()):
-        more = f" and {len(details) - SKIP_DETAILS_SHOWN} more" if len(details) > SKIP_DETAILS_SHOWN else ""
-        parts.append(f"{kind}: {', '.join(details[:SKIP_DETAILS_SHOWN])}{more}")
-    return f"skipped {len(skips)}: {_counts_text(skips)} ({'; '.join(parts)})"
+    if skips.error_count():
+        detail = "; ".join(f"{k}: {_listed(v)}" for k, v in sorted(by_kind.items()) if k not in Skips.NOTE_KINDS)
+        parts.append(f"skipped {skips.error_count()}: {_counts_text(skips)} ({detail})")
+    if "not_tracks" in by_kind:
+        parts.append(f"not tracks: {_listed(by_kind['not_tracks'])}")
+    return "; ".join(parts)
 
 
 def _step(conn, source: str, step: str, fn: Callable[[int, Skips], tuple[int, int]], run_ids: list[int]) -> bool:
     """Run one step as its own ops.ingest_run. A failure is recorded, never raised, so other steps still run.
 
-    `fn` returns (records, errors); everything it adds to `skips` counts as an error and goes in the message.
+    `fn` returns (records, errors); skips it adds count as errors (notes excepted) and go in the message.
+    Ctrl-C marks the run failed ("interrupted") and is re-raised.
     """
     run_id = start_run(conn, source, step)
     run_ids.append(run_id)
     skips = Skips()
     try:
         records, errors = fn(run_id, skips)
-    except Exception as exc:  # one source failing must not stop the others
-        conn.rollback()
-        message = f"{type(exc).__name__}: {exc}"
-        if skips:
+    except BaseException as exc:
+        interrupted = not isinstance(exc, Exception)
+        message = "interrupted" if interrupted else f"{type(exc).__name__}: {exc}"
+        if skips and not interrupted:
             message += f" ({_skip_message(skips)})"
-        finish_run(conn, run_id, status="failed", message=message)
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        try:
+            finish_run(conn, run_id, status="failed", message=message)
+        except Exception:
+            if not interrupted:
+                raise
+        if interrupted:
+            raise
         typer.secho(f"{source} {step}: failed: {exc}", fg="red", err=True)
         return False
     finish_run(conn, run_id, status="ok", records=records, errors=errors + skips.error_count(),
-               message=_skip_message(skips) if skips else None)
+               message=_skip_message(skips) or None)
     line = f"{source} {step}: {records} records"
     if errors:
         line += f", {errors} quarantined"
-    if skips:
-        line += f", {len(skips)} skipped ({_counts_text(skips)})"
+    if skips.error_count():
+        line += f", {skips.error_count()} skipped ({_counts_text(skips)})"
     typer.echo(line)
     return True
+
+
+def _exit_if_failed(conn, run_ids: list[int]) -> None:
+    """Exit status 1 when any step of this invocation failed (after the report has been printed)."""
+    if run_ids and conn.execute("select 1 from ops.ingest_run where id = any(%s) and status = 'failed' limit 1",
+                                (run_ids,)).fetchone():
+        raise typer.Exit(1)
 
 
 def _qc_step(conn, run_ids: list[int]) -> None:
@@ -151,6 +179,7 @@ def ingest(
             _qc_step(conn, run_ids)
         typer.echo("\nIngest report")
         _print_report(conn, run_ids)
+        _exit_if_failed(conn, run_ids)
 
 
 @app.command("map")
@@ -161,6 +190,7 @@ def map_cmd(source: str = typer.Argument("all")) -> None:
         for name in _sources(source):
             _step(conn, name, "map", lambda run_id, skips: map_source(conn, name), run_ids)
         _qc_step(conn, run_ids)
+        _exit_if_failed(conn, run_ids)
 
 
 @app.command()

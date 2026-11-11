@@ -81,8 +81,10 @@ def test_catalog_and_events_flags_select_a_step(db, fakes):
 def test_movebank_without_credentials_fails_alone(db, fakes, monkeypatch):
     monkeypatch.delenv("MOVEBANK_USER", raising=False)
     monkeypatch.delenv("MOVEBANK_PASSWORD", raising=False)
+    monkeypatch.setattr(cli, "SOURCES", ("movebank", "atn", "obis_otn"))  # failing source first: continue, not break
     result = runner.invoke(cli.app, ["ingest", "all", "--no-map"])
-    assert result.exit_code == 0
+    assert result.exit_code == 1 and "--env-file .env" in result.output
+    assert "Ingest report" in result.output
     mb = [r for r in runs(db) if r["source"] == "movebank"]
     assert len(mb) == 1 and mb[0]["status"] == "failed" and "MOVEBANK_USER" in mb[0]["message"]
     assert fakes["movebank"].calls == []
@@ -93,7 +95,7 @@ def test_movebank_without_credentials_fails_alone(db, fakes, monkeypatch):
 def test_one_failing_source_does_not_stop_the_others(db, fakes):
     fakes["atn"].fail_events = RuntimeError("boom")
     result = runner.invoke(cli.app, ["ingest", "all", "--no-map"])
-    assert result.exit_code == 0
+    assert result.exit_code == 1 and "Ingest report" in result.output and "boom" in result.output
     failed = [r for r in runs(db) if r["status"] == "failed"]
     assert [(r["source"], r["step"]) for r in failed] == [("atn", "events")] and "boom" in failed[0]["message"]
     assert [c for c, _ in fakes["obis_otn"].calls] == ["catalog", "events"]
@@ -169,3 +171,35 @@ def test_ingest_all_ends_with_the_report(db, fakes):
 
 def test_report_runs_on_empty_db():
     assert runner.invoke(cli.app, ["report"]).exit_code == 0
+
+
+def test_step_rolls_back_a_failed_transaction_before_recording(db):
+    ids = []
+    assert cli._step(db, "x", "y", lambda run_id, skips: db.execute("select 1/0"), ids) is False
+    (r,) = runs(db)
+    assert r["status"] == "failed" and "DivisionByZero" in r["message"]
+
+
+def test_interrupt_marks_the_run_failed_and_propagates(db):
+    def interrupted(run_id, skips):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        cli._step(db, "x", "y", interrupted, [])
+    (r,) = runs(db)
+    assert r["status"] == "failed" and r["message"] == "interrupted"
+
+
+def test_non_track_datasets_are_noted_but_not_errors(db, fakes):
+    fakes["atn"].skip_items = [("not_tracks", "ioos_atn_contacts"), ("http_error", "d2: 500")]
+    result = runner.invoke(cli.app, ["ingest", "atn", "--events", "--no-map"])
+    (r,) = runs(db)
+    assert r["errors"] == 1 and "not tracks: ioos_atn_contacts" in r["message"] and "http_error=1" in r["message"]
+    assert "not_tracks=" not in result.output.split("Ingest report")[0]
+
+
+def test_only_notes_leave_a_clean_run(db, fakes):
+    fakes["atn"].skip_items = [("not_tracks", "ioos_atn_contacts")]
+    result = runner.invoke(cli.app, ["ingest", "atn", "--events", "--no-map"])
+    (r,) = runs(db)
+    assert result.exit_code == 0 and r["errors"] == 0 and r["message"] == "not tracks: ioos_atn_contacts"
