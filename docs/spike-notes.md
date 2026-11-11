@@ -48,18 +48,22 @@ This matches the plan.
 
 `docker pull ghcr.io/maplibre/martin:v0.13.0` works. `martin --version` prints `martin 0.13.0`, and the image accepts `-c/--config`. `docker-compose.yml` is unchanged.
 
-## Movebank: pending credentials
+## Movebank (probed 2026-11-11, read-only, no license accepted)
 
-Step 3 was **not run**. Jake hasn't put a Movebank account in `.env` yet. `scripts/spike.py` is written and ready (`uv run --env-file .env python scripts/spike.py`). No license was accepted. Still to do:
+Jake's account is in `.env`. The probe was read-only: it sent no `license-md5`, so no license was accepted. `scripts/spike.py` *does* accept a license interactively and does not record it in `ops.accepted_license`, so don't run it. Accepting licenses waits for Task 20's `--accept-licenses` run.
 
-- [ ] (a) List the study attribute names. Confirm that `id, name, license_type, main_location_lat, main_location_long, taxon_ids, timestamp_first_deployed_location, timestamp_last_deployed_location, principal_investigator_name, contact_person_name, citation, i_have_download_access, i_can_see_data, is_test, number_of_deployed_locations` all exist, and whether `taxon_ids` holds names.
-- [ ] (b) Find the sensor type ids for gps, argos-doppler-shift, radio-transmitter and solar-geolocator.
-- [ ] (c) Record the exact license handshake: what the first response looks like, and whether `license-md5` alone is enough or the cookie from the first call is also needed.
-- [ ] (d) Record the timestamp format, and confirm that timestamps are UTC.
-- [ ] (e) Record the actual `license_type` values. The plan assumes `CC_0, CC_BY, CC_BY_NC, CUSTOM`.
-- [ ] (f) Check whether `entity_type=event` returns only records inside deployments, or also pre- and post-deployment records. If both, request deployed records only, or add a QC flag.
+- [x] (a) All 15 study attributes the connector asks for exist. The full study list is 8,867 studies (5.8 MB). `taxon_ids` holds **names**, comma-separated (e.g. `Neophron percnopterus,Sarcogyps calvus`), so the mapper's use is right. The study-level `sensor_type_ids` is also names (`GPS,Argos Doppler Shift`), not ids.
+- [x] (b) `entity_type=tag_type` ids: gps 653, radio-transmitter 673, argos-doppler-shift 82798, **solar-geolocator 3886361** (the mapper's 3886658 is wrong), acoustic-telemetry 1239574236, gnss 3090218818, sigfox-geolocation 2299894820, geolocation-api 3090218812, atlas-geolocation 4342918458, bird-ring 397, natural-mark 2365682. The rest (acceleration, barometer, magnetometer, ...) are non-location sensors.
+- [~] (c) Every downloadable study tried returned a license page on first request, **including CC_0** (36121409), CC_BY_NC (6417542214) and CUSTOM (344144451). Each was HTTP 200 with no content-type and no Set-Cookie. The body is HTML starting `<html>
+<p>By accepting this document the user agrees to the following:</p>` and contains `License Terms:`. So a cookie isn't involved. Still unconfirmed: whether `license-md5` alone is accepted on the second request. Task 20 confirms it.
+- [~] (d) Timestamp format: `2023-12-14 06:00:33.000`, with no zone suffix. Movebank documents these as UTC. Confirm on real event rows in Task 20.
+- [x] (e) `license_type` values are exactly `CUSTOM` (7,917), `CC_0` (464), `CC_BY` (260), `CC_BY_NC` (226).
+- [ ] (f) Pre- and post-deployment records: needs event rows, so it waits for Task 20.
+- [ ] (g) The `visible` / `manually_marked_outlier` event attributes: check them in Task 20.
+- [x] (h) The `sensor_type_id` filter is not needed at the study level. Filter per event using the ids in (b).
+- [x] (i) The license page contains "License Terms", so the planned fix-A check (lowercase text contains "license terms") matches. md5 is computed over the raw response bytes.
 
-Until these are checked, the Movebank fixtures in Tasks 11–12 stay **synthetic**. Revisit those tasks once the account exists.
+**Pilot box size:** 69 downloadable studies (`i_have_download_access=true`, not test) have their main location in the box: 31 CC_0, 17 CC_BY_NC, 15 CC_BY, 6 CUSTOM. Together they hold **22.5M deployed locations**. The run-wide `max_locations` cap (250k, fix B) will stop the event pass after the first few studies. Decide in Task 20 whether to raise it or order studies smallest-first.
 
 ## Plan corrections (Step 5)
 
