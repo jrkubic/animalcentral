@@ -41,14 +41,16 @@ fast as (
                (select min(l.max_mps) from ops.speed_limit l
                 where lower(l.scientific_name) = lower(f.scientific_name)), %(default)s)))
 ),
-multi as (  -- only species seen in more than one source can have cross-source duplicates
-  select lower(scientific_name) as sp from canonical.event
-  group by 1 having count(distinct source) > 1
+multi as (  -- only (species, sensor type) pairs seen in more than one source can have cross-source duplicates;
+            -- gating on species alone sends dense acoustic clusters through the join whenever another source
+            -- tracks that species by satellite (about 33 s to 258 s at 2M events)
+  select lower(scientific_name) as sp, sensor_type as st from canonical.event
+  group by 1, 2 having count(distinct source) > 1
 ),
 dup as (
   select distinct on (a.uid) a.uid, b.uid as other
   from canonical.event a
-  join multi on multi.sp = lower(a.scientific_name)
+  join multi on multi.sp = lower(a.scientific_name) and multi.st = a.sensor_type
   join canonical.event b
     on lower(b.scientific_name) = multi.sp
    and b.source <> a.source
