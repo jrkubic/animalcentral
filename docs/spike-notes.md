@@ -65,6 +65,98 @@ Jake's account is in `.env`. The probe was read-only: it sent no `license-md5`, 
 
 **Pilot box size:** 69 downloadable studies (`i_have_download_access=true`, not test) have their main location in the box: 31 CC_0, 17 CC_BY_NC, 15 CC_BY, 6 CUSTOM. Together they hold **22.5M deployed locations**. `max_locations` (250k by default, fix B) is a per-study filter: any study with more locations than that is skipped entirely, and the skipped ids and sizes are logged. It is not a run-wide cap; `limit` is. Decide in Task 20 whether to raise it.
 
+## First live run (2026-11-11)
+
+Commands: `ingest all --limit 5000` (trial, no licenses), then `ingest all --accept-licenses` (Jake approved accepting
+licenses for pilot-region Movebank studies on 2026-11-10 and confirmed "go ahead" on 2026-11-11). Full run took about 35 minutes. All steps `ok`, exit 0, **0 mapping errors**.
+
+| Source | Studies in catalog | Events in pilot box | Notes |
+|---|---|---|---|
+| ATN | 404 datasets | 23,844 (Stanford/TOPP SSM) | `ioos_atn_contacts` noted as "not tracks" |
+| OTN (OBIS) | 125 datasets | 2,010,126 occurrences (2.0M acoustic + 2,475 release records) | 53 datasets have events in the box |
+| Movebank | 8,867 (1,012 downloadable, 7,855 metadata-only) | 3,556,032 from 55 studies | 8 studies skipped for size, listed below |
+
+**QC flags:** Movebank `low_argos_class` 35,267 and `speed` 10,494; ATN `speed` 97. **No cross-source duplicates**, which is consistent with the research finding that ATN/OBIS overlap is undocumented.
+
+**Movebank studies skipped for size** (over the 250k-location per-study cap): 1448377103 (1.13M), 1509697502 (9.22M),
+17469219 (2.39M), 2553108901 (560k), 288396691 (2.61M), 2944153255 (328k), 8868155 (2.69M), 9299692009 (440k). These need a time-windowed fetch in a later phase.
+
+### Corrections to the read-only probe
+- (c) Not every study answers with a license page first. In the trial, only 4 of the first studies reached did. The `license-md5` handshake **works with md5 alone** (no cookie): 54 licenses were accepted and each study's data arrived on the second request.
+- (d) Timestamps arrive as `2014-06-29 00:05:35.000`, are treated as UTC, and look right on real fixes (e.g. NC cat GPS).
+- (f), (g) still open: the event pass does not yet request `visible` / `manually_marked_outlier`. Add them and drop outliers in a later phase.
+
+### Bugs the live run found (fixed)
+1. **Light-level geolocator fixes painted the pilot region solid.** 33k fixes with a median 310 km between steps were drawn as lines. They are now left out of `tiles.tracks`, but stay in `canonical.event` and the export. `init-db` now rebuilds the tile views, so view changes apply to existing databases. (1f083cb)
+2. **17% of Movebank fixes had no species** (602k of 3.56M), because many studies name the species only at study level. Unnamed events and individuals now take the study's species when it lists exactly one. That named 176k fixes; 426k stay unnamed because their study lists several taxa or none. (9e7ddd5)
+3. Martin's tile cache served stale tiles after data changed (fixed in batch 7, `cache_size_mb: 0`).
+
+### Definition of done (design §9): evidence
+1. `ingest all` fills the global catalog and the Atlantic events: ✅ (counts above, from the run report).
+2. The map shows global footprints (downloadable vs metadata-only) plus Atlantic tracks and detections: ✅ `docs/img/dod-world-z2.png` (147 footprints, 5,941 metadata-only study points, 2,480 track segments, 6,880 receivers rendered) and `docs/img/dod-nc-z6.png`.
+3. Filters work and the popup shows license, citation and contact: ✅ `docs/img/dod-popup.png` (Surf Scoter, CC_0, full citation), `docs/img/dod-filter-osprey.png` (species filter gives 141 osprey tracks). No page errors in headless Edge.
+4. The filtered CSV export has source, license and QC flags: ✅ A Cape Hatteras box export (`limit=20000`) returned Movebank and ATN rows. Columns include `animalcentral:source`, `animalcentral:qc-flags`, `license` and `citation`; flags seen were `low_argos_class` 390 and `speed` 73. The file ended with the `# TRUNCATED` marker.
+5. The ingest report shows counts and mapping errors per source: ✅ (`animalcentral report`).
+
+### Movebank licenses accepted on Jake's account (54; 5 are CUSTOM)
+
+| Study id | Title | License | Accepted (UTC) |
+|---|---|---|---|
+| 1071101052 | Herring Gulls (Larus Argentatus); Ronconi; Kent Island, Canada | CC_0 | 2026-11-11 16:33:28 |
+| 1071134107 | Herring Gulls (Larus Argentatus); Ronconi; Brier Island, Canada | CC_0 | 2026-11-11 16:33:36 |
+| 1080341217 | Herring Gulls (Larus Argentatus); Clark; Massachussets, United States | CC_0 | 2026-11-11 16:33:48 |
+| 11948467 | NCSU Mammalogy Campus Carnivores | CC_0 | 2026-11-11 16:35:30 |
+| 1207235729 | Coyote (Canis latrans) movement in the northern blue ridge mountains - Virginia | CC_0 | 2026-11-11 16:35:34 |
+| 1404033416 | NC Breeding ABDU | CC_0 | 2026-11-11 16:35:49 |
+| 1542174679 | ICARUS Canada 2021 | CC_0 | 2026-11-11 16:36:27 |
+| 1542182482 | ICARUS Pinyon Jay | CC_0 | 2026-11-11 16:36:30 |
+| 1559596686 | ICARUS Ocean Drifter | CC_0 | 2026-11-11 16:36:33 |
+| 1623435186 | Roseate tern (Sterna dougalii), North Brother Island, Canada; McKnight | CC_0 | 2026-11-11 16:36:33 |
+| 1910442974 | Purple martin Progne subis movement ecology in southern Quebec | CC_0 | 2026-11-11 16:37:02 |
+| 236023 | Suburban coyotes and other carnivores, Bogan and Kays, Albany NY | CC_0 | 2026-11-11 16:38:02 |
+| 2575458863 | GPS tracking of wild pigs in southern Florida (2019-2021) | CC_0 | 2026-11-11 16:38:24 |
+| 2782529952 | Brown Pelican_Virginia | CC_0 | 2026-11-11 16:38:36 |
+| 2783096023 | Red Knot Tracking Project, Mispillion Harbor, DE - Delaware Shorebird Project | CC_0 | 2026-11-11 16:38:44 |
+| 2943485 | NYSDEC Raptor Tracking | CC_0 | 2026-11-11 16:38:53 |
+| 3168000943 | Northern Gannet (Diving Bird Study) | CC_0 | 2026-11-11 16:39:47 |
+| 3168030668 | Red-throated Loon (Diving Bird Study) | CC_0 | 2026-11-11 16:39:55 |
+| 3360767360 | Surf Scoter (Diving Bird Study) | CC_0 | 2026-11-11 16:40:07 |
+| 36121409 | Savannah sparrow, Kent Island, New Brunswick (data from Mitchell et al. 2015) | CC_0 | 2026-11-11 16:40:19 |
+| 3615655 | Domestic Cats in the Albany Pine Bush, New York | CC_0 | 2026-11-11 16:40:22 |
+| 4353860777 | Use of multiple South American nonbreeding regions and seasonally distinct migration routes by an individual Scarlet Tanager (Piranga olivacea). Data from Raybuck et al. 2024. | CC_0 | 2026-11-11 16:40:28 |
+| 8332508820 | bear - PZ - Virginia - location | CC_0 | 2026-11-11 16:41:59 |
+| 8849813 | LifeTrack - Great Egrets | CC_0 | 2026-11-11 16:41:59 |
+| 18072398 | Eastern whip-poor-will migrations (data from English et al. 2017) | CC_BY | 2026-11-11 16:36:57 |
+| 1996035916 | GPS tracking of American crows in central Pennsylvania | CC_BY | 2026-11-11 16:37:14 |
+| 2204980653 | Migration of red knots on Kiawah-Seabrook Island | CC_BY | 2026-11-11 16:37:56 |
+| 2282953625 | Non-breeding movements of Bicknell’s Thrush using archival high-resolution GPS tags | CC_BY | 2026-11-11 16:37:57 |
+| 230394 | NYSDEC Indiana Bats | CC_BY | 2026-11-11 16:37:59 |
+| 246511326 | Striped Mud Turtles (Kinosternon baurii) Lakeland, FL | CC_BY | 2026-11-11 16:38:04 |
+| 2564825948 | American black bear movement ecology in Connecticut | CC_BY | 2026-11-11 16:38:07 |
+| 2976678046 | White-tailed Deer Movement Florida | CC_BY | 2026-11-11 16:39:35 |
+| 67281010 | NC Wood Stork Tracking | CC_BY | 2026-11-11 16:41:31 |
+| 746910348 | Satellite tracking of black-capped petrels, 2019 | CC_BY | 2026-11-11 16:41:54 |
+| 9022680555 | White and Seavey Islands, New Hampshire MBON common tern GPS telemetry 2024 | CC_BY | 2026-11-11 16:42:37 |
+| 1031414292 | American White Ibis Behavioral Seasons | CC_BY_NC | 2026-11-11 16:33:14 |
+| 1416160002 | Annual Movements of Bicknell’s Thrush (Catharus bicknelli) from Light-level Geolocation | CC_BY_NC | 2026-11-11 16:35:59 |
+| 1433022345 | Eastern whip-poor-will connectivity | CC_BY_NC | 2026-11-11 16:36:03 |
+| 1476564311 | Vulture_CTT_CapeMay | CC_BY_NC | 2026-11-11 16:36:11 |
+| 1953142787 | Key Largo Mesopredators | CC_BY_NC | 2026-11-11 16:37:04 |
+| 1990489346 | Range-wide Migratory Connectivity of Painted Buntings (Geolocator) | CC_BY_NC | 2026-11-11 16:37:11 |
+| 31575534 | Short-finned pilot whales CRC NW Atlantic | CC_BY_NC | 2026-11-11 16:39:42 |
+| 3226927440 | Bobcat Solar Levin North Carolina | CC_BY_NC | 2026-11-11 16:40:02 |
+| 447975336 | Swainson's Thrush Departure Decisions | CC_BY_NC | 2026-11-11 16:40:28 |
+| 559335125 | Local flight paths of nocturnally migrating birds | CC_BY_NC | 2026-11-11 16:41:01 |
+| 6250087 | Short-eared Owl & Northern Harrier - NYSDEC | CC_BY_NC | 2026-11-11 16:41:22 |
+| 6417542214 | Northern Saw-whet Owl - Nomadism, Post-breeding Dispersal, and Home Ranges using GPS | CC_BY_NC | 2026-11-11 16:41:25 |
+| 6459871 | Peregrine Falcon - NYSDEC | CC_BY_NC | 2026-11-11 16:41:27 |
+| 6925808 | Martes pennanti LaPoint New York | CC_BY_NC | 2026-11-11 16:41:48 |
+| 108619038 | Osprey Bierregaard North and South America (2007-2013) | CUSTOM | 2026-11-11 16:34:47 |
+| 13422489 | Eastern Box Turtle Tracking, NC Wildlife | CUSTOM | 2026-11-11 16:35:47 |
+| 344144451 | Georgia 4-H Releases 5 year old Education Turtle | CUSTOM | 2026-11-11 16:40:16 |
+| 45989874 | Bald eagle / Haliaeetus leucocephalus / Bullis | CUSTOM | 2026-11-11 16:40:34 |
+| 905127805 | DLC Pilot ACC, Lemur catta | CUSTOM | 2026-11-11 16:42:52 |
+
 ## Plan corrections (Step 5)
 
 One finding contradicts plan code, and the plan has been fixed.
