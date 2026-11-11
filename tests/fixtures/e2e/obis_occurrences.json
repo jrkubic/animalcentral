@@ -1,0 +1,10 @@
+{"results": [
+  {"id": "o0000001", "dataset_id": "e2e00000-0000-0000-0000-000000000001", "eventDate": "2020-10-02 22:07:21",
+   "decimalLongitude": -76.52863, "decimalLatitude": 38.88368, "scientificName": "Morone saxatilis",
+   "organismID": "E2E-BASS-1", "catalogNumber": "otn:e2e:1", "coordinateUncertaintyInMeters": 1000,
+   "samplingProtocol": "acoustic detection", "license": "https://creativecommons.org/licenses/by/4.0/", "locality": "STATION:E2E"},
+  {"id": "o0000002", "dataset_id": "e2e00000-0000-0000-0000-000000000001", "eventDate": "2020-10-03 01:00:00",
+   "decimalLongitude": -76.52863, "decimalLatitude": 38.88368, "scientificName": "Morone saxatilis",
+   "organismID": "E2E-BASS-2", "catalogNumber": "otn:e2e:2", "coordinateUncertaintyInMeters": 1000,
+   "samplingProtocol": "acoustic detection", "license": "https://creativecommons.org/licenses/by/4.0/", "locality": "STATION:E2E"}
+]}

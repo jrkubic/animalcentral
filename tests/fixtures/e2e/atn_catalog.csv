@@ -1,0 +1,5 @@
+datasetID,title,institution,minLongitude,maxLongitude,minLatitude,maxLatitude,minTime,maxTime,infoUrl
+,,,degrees_east,degrees_east,degrees_north,degrees_north,UTC,UTC,
+allDatasets,"* The List of All Active Datasets in this ERDDAP *",,,,,,,,
+atn_e2e_tuna,"E2E FIXTURE: bluefin tuna Argos tag",ATN,-75.6,-75.2,34.4,34.8,2020-06-01T00:00:00Z,2020-06-01T07:00:00Z,https://atn.ioos.us/e2e/tuna
+atn_e2e_osprey,"E2E FIXTURE: osprey GPS tag",ATN,-75.4,-75.0,38.8,39.3,2019-05-01T12:00:20Z,2019-05-01T20:00:00Z,https://atn.ioos.us/e2e/osprey

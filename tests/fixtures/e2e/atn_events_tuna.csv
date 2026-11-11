@@ -1,0 +1,5 @@
+time,latitude,longitude,type,location_class,genus,species,topp_id
+UTC,degrees_north,degrees_east,,,,,
+2020-06-01T00:00:00Z,34.5,-75.5,Argos,3,Thunnus,thynnus,5100001
+2020-06-01T06:00:00Z,34.6,-75.4,Argos,2,Thunnus,thynnus,5100001
+2020-06-01T07:00:00Z,34.7,-75.3,Argos,Z,Thunnus,thynnus,5100001

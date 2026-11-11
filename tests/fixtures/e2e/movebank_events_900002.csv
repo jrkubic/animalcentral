@@ -1,0 +1,3 @@
+event_id,timestamp,location_long,location_lat,individual_local_identifier,tag_local_identifier,individual_taxon_canonical_name,sensor_type_id,argos_lc
+9000021,2018-03-01 00:00:00.000,-74.0,38.0,gannet-1,tag-3,Morus bassanus,653,
+9000022,2018-03-01 06:00:00.000,-73.9,38.1,gannet-1,tag-3,Morus bassanus,653,

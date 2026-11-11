@@ -1,0 +1,4 @@
+time,latitude,longitude,type,location_class,genus,species,topp_id
+UTC,degrees_north,degrees_east,,,,,
+2019-05-01T12:00:20Z,39.2001,-75.1001,GPS,,Pandion,haliaetus,7100001
+2019-05-01T20:00:00Z,38.9,-75.3,GPS,,Pandion,haliaetus,7100001

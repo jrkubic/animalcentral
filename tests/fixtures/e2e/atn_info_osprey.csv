@@ -1,0 +1,13 @@
+Row Type,Variable Name,Attribute Name,Data Type,Value
+attribute,NC_GLOBAL,license,String,"Free to use, not for legal use (synthetic fixture)"
+attribute,NC_GLOBAL,citation,String,Synthetic ATN osprey fixture
+attribute,NC_GLOBAL,creator_name,String,Fixture Lab
+attribute,NC_GLOBAL,creator_email,String,lab@example.org
+variable,time,,double,
+variable,latitude,,float,
+variable,longitude,,float,
+variable,type,,String,
+variable,location_class,,String,
+variable,genus,,String,
+variable,species,,String,
+variable,topp_id,,int,
