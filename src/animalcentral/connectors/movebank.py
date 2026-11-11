@@ -20,6 +20,7 @@ from animalcentral.raw import put_records
 
 log = logging.getLogger(__name__)
 SOURCE = "movebank"
+CHUNK = 10_000
 STUDY_ATTRS = [
     "id", "name", "license_type", "main_location_lat", "main_location_long", "taxon_ids",
     "timestamp_first_deployed_location", "timestamp_last_deployed_location", "principal_investigator_name",
@@ -46,7 +47,8 @@ def parse_csv(text: str) -> Iterator[dict[str, str]]:
 
 
 def _has_column(text: str, column: str) -> bool:
-    first = text.split("\n", 1)[0].lstrip("\ufeff")
+    end = text.find("\n")
+    first = (text if end < 0 else text[:end]).lstrip("\ufeff")
     return column in [c.strip().strip('"') for c in first.split(",")]
 
 
@@ -67,7 +69,7 @@ def _classify(text: str) -> str:
 
 
 def _unexpected(study_id: str, text: str, what: str) -> MovebankUnexpectedResponse:
-    snippet = " ".join(text.split())[:200]
+    snippet = " ".join(text[:400].split())[:200]
     return MovebankUnexpectedResponse(f"Movebank study {study_id}: {what}: {snippet!r}")
 
 
@@ -130,6 +132,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     studies = [r["payload"] for r in conn.execute(
         "select payload from raw.record where source = %s and kind = 'study' order by source_key", (SOURCE,))]
     total, needs_license = 0, []
+    too_big = [(s["id"], s.get("number_of_deployed_locations")) for s in studies
+               if selected_for_events(s, bbox, float("inf")) and not selected_for_events(s, bbox, max_locations)]
     for s in (s for s in studies if selected_for_events(s, bbox, max_locations)):
         sid, marker = s["id"], s.get("timestamp_last_deployed_location") or ""
         if marker and get_cursor(conn, SOURCE, f"events:{sid}") == marker:
@@ -150,15 +154,11 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             log.warning("movebank study %s: skipped, %s", sid, exc)
             continue
         clipped = clip_rows(rows, bbox)
-        if limit is None:
-            rows, truncated = list(clipped), False
-        else:  # materialise only what is stored, plus one row to learn whether the limit cut the fetch
-            room = max(0, limit - total)
-            rows = list(islice(clipped, room + 1))
-            truncated = len(rows) > room
-            rows = rows[:room]
+        kept = clipped if limit is None else islice(clipped, max(0, limit - total))
         ctx = {"study_id": sid, "license": s.get("license_type") or ""}
-        total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in rows], run_id)
+        while chunk := list(islice(kept, CHUNK)):  # never hold a whole study's rows at once
+            total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in chunk], run_id)
+        truncated = limit is not None and next(clipped, None) is not None  # rows left over: the limit cut the fetch
         if marker and not truncated:  # only a complete fetch advances the cursor
             set_cursor(conn, SOURCE, f"events:{sid}", marker)
         conn.commit()
@@ -167,4 +167,7 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     if needs_license:
         log.warning("%d Movebank studies need their license accepted (rerun with --accept-licenses): %s",
                     len(needs_license), ", ".join(needs_license[:20]))
+    if too_big:
+        log.warning("%d Movebank studies skipped for size (over %d locations each): %s", len(too_big), max_locations,
+                    ", ".join(f"{i} ({n})" for i, n in too_big[:20]))
     return total

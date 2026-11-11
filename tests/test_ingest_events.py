@@ -244,3 +244,12 @@ def test_movebank_limit_exactly_equal_to_clipped_rows_still_sets_cursor(db, http
     httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
     assert movebank.ingest_events(db, http(), None, limit=2) == 2  # both in-box rows fit: not truncated
     assert get_cursor(db, movebank.SOURCE, "events:42") == MB_STUDY["timestamp_last_deployed_location"]
+
+
+def test_movebank_logs_studies_skipped_for_size(db, httpx_mock, caplog):
+    seed_studies(db, [{**MB_STUDY, "id": "50", "number_of_deployed_locations": "900000"}, MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    with caplog.at_level("WARNING"):
+        movebank.ingest_events(db, http(), None, max_locations=250_000)
+    assert "1 Movebank studies skipped for size" in caplog.text and "50 (900000)" in caplog.text
+    assert len(httpx_mock.get_requests()) == 1  # the big study was never requested

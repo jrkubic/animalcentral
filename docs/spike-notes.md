@@ -63,7 +63,7 @@ Jake's account is in `.env`. The probe was read-only: it sent no `license-md5`, 
 - [x] (h) The `sensor_type_id` filter is not needed at the study level. Filter per event using the ids in (b).
 - [x] (i) The license page contains "License Terms", so the planned fix-A check (lowercase text contains "license terms") matches. md5 is computed over the raw response bytes.
 
-**Pilot box size:** 69 downloadable studies (`i_have_download_access=true`, not test) have their main location in the box: 31 CC_0, 17 CC_BY_NC, 15 CC_BY, 6 CUSTOM. Together they hold **22.5M deployed locations**. The run-wide `max_locations` cap (250k, fix B) will stop the event pass after the first few studies. Decide in Task 20 whether to raise it or order studies smallest-first.
+**Pilot box size:** 69 downloadable studies (`i_have_download_access=true`, not test) have their main location in the box: 31 CC_0, 17 CC_BY_NC, 15 CC_BY, 6 CUSTOM. Together they hold **22.5M deployed locations**. `max_locations` (250k by default, fix B) is a per-study filter: any study with more locations than that is skipped entirely, and the skipped ids and sizes are logged. It is not a run-wide cap; `limit` is. Decide in Task 20 whether to raise it.
 
 ## Plan corrections (Step 5)
 
