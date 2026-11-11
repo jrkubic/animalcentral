@@ -57,15 +57,36 @@ def test_martin_declares_the_three_sources():
     assert set(martin_sources()) == {"study_footprints", "tracks", "receiver_detections"}
 
 
+def test_script_source_layers_are_the_martin_sources():
+    js = (WEB_DIR / "app.js").read_text()
+    assert set(re.findall(r'"source-layer": "(\w+)"', js)) == set(martin_sources())
+
+
+def test_martin_tile_cache_is_off():
+    # Martin never invalidates cached tiles, so a nonzero cache would serve stale data after an ingest.
+    assert re.search(r"^cache_size_mb:\s*0\s*(#.*)?$", MARTIN_YAML, re.M)
+
+
+def test_click_targets_have_the_study_uid_property():
+    sources = martin_sources()
+    assert "uid" in sources["study_footprints"]
+    assert "study_uid" in sources["tracks"] and "study_uid" in sources["receiver_detections"]
+
+
+PG_TYPES = {"text": "text", "int8": "bigint", "int4": "integer"}
+
+
 @pytest.mark.db
 def test_tile_properties_match_the_views_and_cover_the_filters(db):
-    # Declared properties must be real columns, so Martin's catalog and the page's filters agree.
+    # Declared properties must be real columns of the declared type, so Martin's catalog and the page's
+    # filters agree. The date filters compare t_start/t_end as numbers: they break silently if these drift.
     for name, props in martin_sources().items():
-        cols = {r["column_name"] for r in db.execute(
-            "select a.attname as column_name from pg_attribute a "
+        cols = {r["name"]: r["type"] for r in db.execute(
+            "select a.attname as name, format_type(a.atttypid, a.atttypmod) as type from pg_attribute a "
             "join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace "
             "where n.nspname = 'tiles' and c.relname = %s and a.attnum > 0 and not a.attisdropped", (name,))}
-        assert set(props) <= cols, (name, set(props) - cols)
+        for prop, martin_type in props.items():
+            assert cols.get(prop) == PG_TYPES[martin_type], (name, prop, cols.get(prop))
     # The page filters on these properties client-side.
     assert {"source", "access", "taxa", "t_start", "t_end"} <= set(martin_sources()["study_footprints"])
     for name in ("tracks", "receiver_detections"):
