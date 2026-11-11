@@ -184,3 +184,17 @@ def test_quarantined_study_is_deleted_with_its_events(db):
     assert db.execute("select count(*) n from canonical.study").fetchone()["n"] == 0
     assert db.execute("select count(*) n from canonical.event").fetchone()["n"] == 0
     assert failed == 2  # the study, and its event ("study ... missing")
+
+
+def test_otn_study_taxa_are_filled_from_occurrences_and_listed_by_the_species_api(db):
+    put_records(db, "obis_otn", "dataset", [("ds-good", OTN_DATASET)], None)
+    put_records(db, "obis_otn", "occurrence", [
+        ("o1", {"dataset_id": "ds-good", "organismID": "a1", "scientificName": "Carcharodon carcharias",
+                "eventDate": "2020-06-01T12:00:00Z", "decimalLongitude": -76.5, "decimalLatitude": 38.5,
+                "samplingProtocol": "acoustic telemetry"}),
+    ], None)
+    db.commit()
+    map_source(db, "obis_otn")
+    assert db.execute("select taxa from canonical.study").fetchone()["taxa"] == ["Carcharodon carcharias"]
+    species = db.execute("select distinct t as name from canonical.study, unnest(taxa) as t").fetchall()
+    assert [r["name"] for r in species] == ["Carcharodon carcharias"]
