@@ -1,4 +1,7 @@
 listen_addresses: "0.0.0.0:3000"
+# Martin caches finished tiles in memory (512 MB by default) and never invalidates them, so after an ingest,
+# map or QC run users keep seeing old tiles until the container restarts. Prototype: no tile cache.
+cache_size_mb: 0
 postgres:
   connection_string: "postgresql://animalcentral:animalcentral@db:5432/animalcentral"
   auto_publish: false
