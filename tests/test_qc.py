@@ -220,3 +220,15 @@ def test_conflicting_species_limits_use_the_lowest(db):
     db.commit()
     run_qc(db)
     assert flags(db)["e2"][0] == ["speed"]
+
+
+def test_light_level_geolocator_fixes_are_not_drawn_as_tracks(db):
+    # Geolocator positions are only good to ~150 km; joined into lines they zig-zag ~300 km per step and,
+    # at pilot scale, paint the whole region solid. They stay in canonical.event and the export.
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0, sensor="light-level", lc=None),
+                event("e2", dep, -72.0, 38.0, minutes=720, sensor="light-level", lc=None)]
+    seed(db, m)
+    run_qc(db)
+    assert db.execute("select count(*) as n from tiles.tracks").fetchone()["n"] == 0
+    assert db.execute("select count(*) as n from canonical.event").fetchone()["n"] == 2

@@ -130,7 +130,9 @@ select uid, source, title, access,
 from canonical.study
 where footprint is not null;
 
-create materialized view if not exists tiles.tracks as
+-- The tile matviews are derived data, so init-db rebuilds them; a changed definition then always takes effect.
+drop materialized view if exists tiles.tracks;
+create materialized view tiles.tracks as
 select e.deployment_uid as uid,
        min(e.study_uid) as study_uid,
        min(e.source) as source,
@@ -141,12 +143,15 @@ select e.deployment_uid as uid,
        count(*)::int as n_points,
        ST_MakeLine(e.geom order by e.ts, e.uid)::geometry(LineString, 4326) as geom
 from canonical.event e
-where e.sensor_type not in ('acoustic', 'deployment')
+-- light-level geolocator fixes are only good to ~150 km; drawn as lines they zig-zag ~300 km per step and
+-- paint the whole pilot region solid. They stay in canonical.event and the export.
+where e.sensor_type not in ('acoustic', 'deployment', 'light-level')
   and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])
 group by e.deployment_uid
 having count(*) > 1;
 
-create materialized view if not exists tiles.receiver_detections as
+drop materialized view if exists tiles.receiver_detections;
+create materialized view tiles.receiver_detections as
 select md5(concat_ws('|', e.study_uid, coalesce(e.scientific_name, '<null>'), ST_AsEWKB(e.geom)::text)) as uid,
        e.study_uid,
        min(e.source) as source,
