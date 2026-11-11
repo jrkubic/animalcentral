@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 import io
+import math
 from datetime import date
 from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 from animalcentral.db import connect
@@ -22,7 +23,7 @@ STUDY_COLUMNS = (
     "ST_AsGeoJSON(footprint)::json as footprint"
 )
 EXPORT_SQL = """
-select e.uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type, e.scientific_name,
+select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type, e.scientific_name,
        i.source_individual_id as individual_id, t.source_tag_id as tag_id, s.title as study_title,
        e.source, e.source_record_id, e.loc_quality, e.loc_error_m, e.qc_flags, e.dup_of,
        coalesce(e.license, s.license) as license, s.citation
@@ -42,14 +43,39 @@ def get_conn():
         yield conn
 
 
-def _bbox(value: str | None) -> dict | None:
+def _bbox_clause(column: str, value: str | None, params: dict) -> str | None:
+    """SQL for a `min_lon,min_lat,max_lon,max_lat` box. min_lon > max_lon means the box crosses the antimeridian
+    and matches (min_lon..180) or (-180..max_lon). Invalid boxes are a 422."""
     if not value:
         return None
     try:
         x0, y0, x1, y1 = (float(v) for v in value.split(","))
     except ValueError:
         raise HTTPException(422, "bbox must be min_lon,min_lat,max_lon,max_lat")
-    return {"x0": x0, "y0": y0, "x1": x1, "y1": y1}
+    if not all(math.isfinite(v) for v in (x0, y0, x1, y1)):
+        raise HTTPException(422, "bbox values must be finite numbers")
+    if not (-180 <= x0 <= 180 and -180 <= x1 <= 180):
+        raise HTTPException(422, "bbox longitudes must be within -180..180")
+    if not (-90 <= y0 <= 90 and -90 <= y1 <= 90):
+        raise HTTPException(422, "bbox latitudes must be within -90..90")
+    if y0 > y1:
+        raise HTTPException(422, "bbox min_lat must not exceed max_lat")
+    params.update(by0=y0, by1=y1)
+    if x0 <= x1:
+        params.update(bx0=x0, bx1=x1)
+        return f"{column} && ST_MakeEnvelope(%(bx0)s, %(by0)s, %(bx1)s, %(by1)s, 4326)"
+    params.update(bx0=x0, bx1=x1)
+    return (f"({column} && ST_MakeEnvelope(%(bx0)s, %(by0)s, 180, %(by1)s, 4326) "
+            f"or {column} && ST_MakeEnvelope(-180, %(by0)s, %(bx1)s, %(by1)s, 4326))")
+
+
+# Dates are whole UTC days, independent of the session TimeZone.
+def _day_start(name: str) -> str:
+    return f"(%({name})s::date)::timestamp at time zone 'UTC'"
+
+
+def _day_after(name: str) -> str:
+    return f"((%({name})s::date + 1)::timestamp at time zone 'UTC')"
 
 
 @app.get("/api/species")
@@ -79,14 +105,13 @@ def studies(
     if access:
         where.append("access = %(access)s")
         params["access"] = access
-    if (box := _bbox(bbox)) is not None:
-        where.append("footprint && ST_MakeEnvelope(%(x0)s, %(y0)s, %(x1)s, %(y1)s, 4326)")
-        params.update(box)
+    if (clause := _bbox_clause("footprint", bbox, params)) is not None:
+        where.append(clause)
     if start:
-        where.append("(time_end is null or time_end >= %(start)s)")
+        where.append(f"(time_end is null or time_end >= {_day_start('start')})")
         params["start"] = start
     if end:
-        where.append("(time_start is null or time_start <= %(end)s)")
+        where.append(f"(time_start is null or time_start < {_day_after('end')})")
         params["end"] = end
     sql = f"select {STUDY_COLUMNS} from canonical.study where {' and '.join(where)} order by title limit %(limit)s"
     return conn.execute(sql, params).fetchall()
@@ -104,6 +129,37 @@ def study(uid: str, conn=Depends(get_conn)):
     return {**row, **stats}
 
 
+BATCH = 5000
+
+
+def _export_chunks(conn, sql: str, params: dict, limit: int):
+    """CSV text in chunks, read through a server-side cursor so memory stays flat."""
+    buf = io.StringIO()
+    sink = CsvSink(buf)
+
+    def drain() -> str:
+        text = buf.getvalue()
+        buf.seek(0)
+        buf.truncate()
+        return text
+
+    n = 0
+    with conn.cursor(name="export_events") as cur:
+        cur.itersize = BATCH
+        cur.execute(sql, params)
+        for row in cur:
+            if n == limit:
+                buf.write(f"# TRUNCATED: export stopped at limit={limit} rows; more rows match. "
+                          "Narrow the filters or raise limit." + chr(10))
+                break
+            sink.write([row])
+            n += 1
+            if n % BATCH == 0:
+                yield drain()
+    sink.close()
+    yield drain()
+
+
 @app.get("/api/export.csv")
 def export(
     study: str | None = None,
@@ -117,9 +173,18 @@ def export(
     limit: int = Query(500_000, ge=1, le=2_000_000),
     conn=Depends(get_conn),
 ):
-    # Studies under the owner's custom terms are left out unless the caller asks for them explicitly.
-    where, params = ["(s.redistributable or %(include_restricted)s)"], {"limit": limit,
-                                                                        "include_restricted": include_restricted}
+    """Events as CSV, streamed. Each row carries source, license, citation and qc_flags.
+
+    Studies under the owner's custom terms (redistributable = false) are left out unless
+    include_restricted=true. start/end are inclusive UTC days. bbox crossing the antimeridian is
+    min_lon > max_lon.
+
+    Truncation: at most `limit` rows are sent. If more rows matched, the body ends with one extra line
+    starting `# TRUNCATED:`. A body without that line is complete. (A header cannot carry this because
+    the status line and headers are sent before the rows are read.)
+    """
+    where, params = ["(s.redistributable or %(include_restricted)s)"], {"include_restricted": include_restricted,
+                                                                        "limit": limit + 1}
     if study:
         where.append("e.study_uid = %(study)s")
         params["study"] = study
@@ -129,22 +194,20 @@ def export(
     if species:
         where.append("lower(e.scientific_name) = lower(%(species)s)")
         params["species"] = species
-    if (box := _bbox(bbox)) is not None:
-        where.append("e.geom && ST_MakeEnvelope(%(x0)s, %(y0)s, %(x1)s, %(y1)s, 4326)")
-        params.update(box)
+    if (clause := _bbox_clause("e.geom", bbox, params)) is not None:
+        where.append(clause)
     if start:
-        where.append("e.ts >= %(start)s")
+        where.append(f"e.ts >= {_day_start('start')}")
         params["start"] = start
     if end:
-        where.append("e.ts < %(end)s::date + 1")
+        where.append(f"e.ts < {_day_after('end')}")
         params["end"] = end
     if not include_flagged:
         where.append("cardinality(e.qc_flags) = 0")
-    rows = conn.execute(EXPORT_SQL.format(where=" and ".join(where)), params).fetchall()
-    buf = io.StringIO()
-    CsvSink(buf).write(rows)
-    return Response(buf.getvalue(), media_type="text/csv",
-                    headers={"Content-Disposition": 'attachment; filename="animalcentral-export.csv"'})
+    sql = EXPORT_SQL.format(where=" and ".join(where))
+    # The yield-dependency keeps the connection open until the streamed body has been sent.
+    return StreamingResponse(_export_chunks(conn, sql, params, limit), media_type="text/csv",
+                             headers={"Content-Disposition": 'attachment; filename="animalcentral-export.csv"'})
 
 
 @app.get("/api/runs")
