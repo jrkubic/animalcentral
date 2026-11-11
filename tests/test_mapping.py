@@ -219,12 +219,13 @@ def test_unnamed_events_take_the_species_of_a_single_taxon_study(db):
         ("2", {**MB_EVENT, "event_id": "2", "timestamp": "2014-06-29 01:00:00.000",
                "individual_taxon_canonical_name": "Felis silvestris"}),
         ("3", {**MB_EVENT, "event_id": "3", "study_id": "78", "individual_local_identifier": "Bob"}),
+        ("4", {**MB_EVENT, "event_id": "4", "individual_local_identifier": "Tom"}),  # an individual with no named events
     ], None)
     db.commit()
     map_source(db, "movebank")
     names = {r["source_record_id"]: r["scientific_name"]
              for r in db.execute("select source_record_id, scientific_name from canonical.event")}
-    assert names == {"1": "Felis catus", "2": "Felis silvestris", "3": None}  # never overwrites; ambiguous stays null
+    assert names == {"1": "Felis catus", "2": "Felis silvestris", "3": None, "4": "Felis catus"}  # never overwrites; ambiguous stays null
     ind = {r["source_individual_id"]: r["scientific_name"]
            for r in db.execute("select source_individual_id, scientific_name from canonical.individual")}
-    assert ind["Bob"] is None and ind["Anubis"] is not None
+    assert ind["Bob"] is None and ind["Tom"] == "Felis catus"
