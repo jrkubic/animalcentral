@@ -1,0 +1,142 @@
+// Martin serves the tiles; the API serves study details and CSV export. Filters run client-side as
+// MapLibre filter expressions over the tile properties (source, access, taxa, scientific_name, t_start, t_end).
+const TILES = window.ANIMALCENTRAL_TILES || `http://${location.hostname || "localhost"}:3000`;
+const COLOR = ["match", ["get", "source"], "movebank", "#c2410c", "atn", "#0369a1", "obis_otn", "#15803d", "#6b7280"];
+const NO_END = 4102444800; // 2100-01-01, for studies with no end date
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const map = new maplibregl.Map({
+  container: "map",
+  style: {
+    version: 8,
+    sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256,
+                      maxzoom: 19, attribution: "© OpenStreetMap contributors" } },
+    layers: [{ id: "osm", type: "raster", source: "osm" }],
+  },
+  center: [-74, 36],
+  zoom: 4,
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+
+function filters() {
+  const sources = [...document.querySelectorAll("input[name=source]:checked")].map((i) => i.value);
+  const startYear = parseInt($("start").value, 10);
+  const endYear = parseInt($("end").value, 10);
+  return {
+    sources, species: $("species").value, access: $("access").value,
+    start: Number.isFinite(startYear) ? Date.UTC(startYear, 0, 1) / 1000 : null,
+    end: Number.isFinite(endYear) ? Date.UTC(endYear + 1, 0, 1) / 1000 : null,
+  };
+}
+
+// kind "study": taxa is a "|"-joined string; kind "track": scientific_name is one name.
+function expression(kind, f) {
+  const all = ["all", ["in", ["get", "source"], ["literal", f.sources]]];
+  if (f.species) {
+    all.push(kind === "study"
+      ? ["in", `|${f.species}|`, ["concat", "|", ["coalesce", ["get", "taxa"], ""], "|"]]
+      : ["==", ["coalesce", ["get", "scientific_name"], ""], f.species]);
+  }
+  if (kind === "study" && f.access) all.push(["==", ["get", "access"], f.access]);
+  if (f.start !== null) all.push([">=", ["coalesce", ["get", "t_end"], NO_END], f.start]);
+  if (f.end !== null) all.push(["<", ["coalesce", ["get", "t_start"], 0], f.end]);
+  return all;
+}
+
+const geom = (...types) => ["match", ["geometry-type"], types, true, false];
+const OUTLINED = geom("Polygon", "LineString"); // polygons get an outline; degenerate extents are lines
+const DOWNLOAD = ["==", ["get", "access"], "public_download"];
+const LAYERS = [
+  ["study-fill", "study", geom("Polygon")],
+  ["study-outline-download", "study", ["all", OUTLINED, DOWNLOAD]],
+  ["study-outline-meta", "study", ["all", OUTLINED, ["!", DOWNLOAD]]],
+  ["study-point", "study", geom("Point")],
+  ["tracks", "track", null],
+  ["detections", "track", null],
+];
+
+function apply() {
+  const f = filters();
+  for (const [id, kind, base] of LAYERS) {
+    map.setFilter(id, base ? ["all", base, expression(kind, f)] : expression(kind, f));
+  }
+  updateExport();
+}
+
+const wrapLon = (x) => ((((x + 180) % 360) + 360) % 360) - 180;
+const clampLat = (y) => Math.max(-90, Math.min(90, y));
+
+function updateExport() {
+  const f = filters();
+  const b = map.getBounds();
+  // The API wants -180..180; a box wider than the world is the whole world, and a wrapped box with
+  // west > east crosses the antimeridian, which the API supports.
+  const [west, east] = b.getEast() - b.getWest() >= 360 ? [-180, 180] : [wrapLon(b.getWest()), wrapLon(b.getEast())];
+  const bbox = [west, clampLat(b.getSouth()), east, clampLat(b.getNorth())].map((v) => v.toFixed(4)).join(",");
+  const params = new URLSearchParams({ bbox });
+  f.sources.forEach((s) => params.append("source", s));
+  if (f.species) params.set("species", f.species);
+  if ($("start").value) params.set("start", `${String($("start").value).padStart(4, "0")}-01-01`);
+  if ($("end").value) params.set("end", `${String($("end").value).padStart(4, "0")}-12-31`);
+  $("export").href = `/api/export.csv?${params}`;
+}
+
+async function showStudy(e) {
+  const uid = e.features[0].properties.uid;
+  const popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(e.lngLat).setHTML("Loading...").addTo(map);
+  try {
+    const r = await fetch(`/api/studies/${encodeURIComponent(uid)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const s = await r.json();
+    const open = s.access === "public_download";
+    const restricted = s.redistributable === false;
+    popup.setHTML(`<div class="popup"><h3>${esc(s.title)}</h3><dl>
+      <dt>Source</dt><dd>${esc(s.source)}</dd>
+      <dt>Access</dt><dd>${open ? "Data downloadable" : "Metadata only"}</dd>
+      <dt>Species</dt><dd>${esc((s.taxa || []).join(", "))}</dd>
+      <dt>Dates</dt><dd>${esc((s.time_start || "").slice(0, 10))} to ${esc((s.time_end || "").slice(0, 10))}</dd>
+      <dt>Contact</dt><dd>${esc(s.contact)}</dd>
+      <dt>License</dt><dd>${esc(s.license)}</dd>
+      <dt>Cite</dt><dd>${esc(s.citation)}</dd>
+      <dt>Loaded</dt><dd>${s.n_events} points, ${s.n_flagged} flagged</dd></dl>
+      ${restricted ? `<p class="warn">License restricts redistribution; excluded from export unless include_restricted.</p>` : ""}
+      ${/^https?:\/\//.test(s.url || "") ? `<p><a href="${esc(s.url)}" target="_blank" rel="noopener">Open at source</a></p>` : ""}
+      ${s.n_events && !restricted ? `<p><a href="/api/export.csv?study=${encodeURIComponent(uid)}">Download this study's points</a></p>` : ""}</div>`);
+  } catch (err) {
+    popup.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
+  }
+}
+
+map.on("load", async () => {
+  map.addSource("studies", { type: "vector", url: `${TILES}/study_footprints` });
+  map.addSource("tracks", { type: "vector", url: `${TILES}/tracks` });
+  map.addSource("detections", { type: "vector", url: `${TILES}/receiver_detections` });
+  const fp = { source: "studies", "source-layer": "study_footprints" };
+  map.addLayer({ id: "study-fill", type: "fill", ...fp, paint: { "fill-color": COLOR,
+    "fill-opacity": ["case", DOWNLOAD, 0.10, 0.04] } });
+  map.addLayer({ id: "study-outline-download", type: "line", ...fp, paint: { "line-color": COLOR, "line-width": 1.2 } });
+  map.addLayer({ id: "study-outline-meta", type: "line", ...fp, paint: { "line-color": COLOR, "line-width": 1, "line-dasharray": [3, 3] } });
+  map.addLayer({ id: "study-point", type: "circle", ...fp, paint: { "circle-color": COLOR, "circle-radius": 5,
+    "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5,
+    "circle-opacity": ["case", DOWNLOAD, 0.9, 0.35] } });
+  map.addLayer({ id: "tracks", type: "line", source: "tracks", "source-layer": "tracks",
+    paint: { "line-color": COLOR, "line-width": 1.2, "line-opacity": 0.75 } });
+  map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
+    paint: { "circle-color": COLOR, "circle-opacity": 0.8,
+             "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
+  for (const id of ["study-fill", "study-outline-download", "study-outline-meta", "study-point"]) {
+    map.on("click", id, showStudy);
+    map.on("mouseenter", id, () => (map.getCanvas().style.cursor = "pointer"));
+    map.on("mouseleave", id, () => (map.getCanvas().style.cursor = ""));
+  }
+  document.querySelectorAll("#panel select, #panel input").forEach((el) => el.addEventListener("change", apply));
+  map.on("moveend", updateExport);
+  apply();
+  try {
+    const species = await (await fetch("/api/species")).json();
+    for (const name of species) $("species").add(new Option(name, name));
+  } catch (err) {
+    console.error("could not load species list", err);
+  }
+});
