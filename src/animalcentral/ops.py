@@ -1,7 +1,28 @@
 """Run bookkeeping (ops.ingest_run) and per-source cursors."""
 from __future__ import annotations
 
+from collections import Counter
+
 import psycopg
+
+
+class Skips:
+    """What a connector left out on purpose or because of an error: (kind, detail) pairs.
+
+    Connectors log each skip and also add it here, so the caller can record it in the run.
+    """
+
+    def __init__(self) -> None:
+        self.items: list[tuple[str, str]] = []
+
+    def add(self, kind: str, detail: str) -> None:
+        self.items.append((kind, detail))
+
+    def counts(self) -> dict[str, int]:
+        return dict(Counter(kind for kind, _ in self.items))
+
+    def __len__(self) -> int:
+        return len(self.items)
 
 
 def start_run(conn: psycopg.Connection, source: str, step: str) -> int:

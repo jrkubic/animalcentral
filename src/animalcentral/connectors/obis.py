@@ -7,7 +7,7 @@ from typing import Iterator
 
 from animalcentral.config import OBIS_API, OTN_NODE_ID, PILOT_BBOX, bbox_wkt
 from animalcentral.http import Http
-from animalcentral.ops import get_cursor, set_cursor
+from animalcentral.ops import Skips, get_cursor, set_cursor
 from animalcentral.raw import put_records
 
 log = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ def ingest_catalog(conn, http: Http, run_id: int) -> int:
 
 
 def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int | None = None,
-                  accept_licenses: bool = False) -> int:
+                  accept_licenses: bool = False, skips: Skips | None = None) -> int:
     datasets = conn.execute(
         "select source_key, payload from raw.record where source = %s and kind = 'dataset' order by source_key",
         (SOURCE,),

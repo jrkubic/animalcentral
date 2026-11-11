@@ -18,7 +18,7 @@ import psycopg
 from animalcentral.config import ATN_ERDDAP, PILOT_BBOX
 from animalcentral.http import Http, HttpError
 from animalcentral.mappers.common import to_float
-from animalcentral.ops import get_cursor, set_cursor
+from animalcentral.ops import Skips, get_cursor, set_cursor
 from animalcentral.raw import put_records
 
 log = logging.getLogger(__name__)
@@ -105,14 +105,19 @@ def ingest_catalog(conn: psycopg.Connection, http: Http, run_id: int) -> int:
 
 
 def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int | None = None,
-                  accept_licenses: bool = False) -> int:
+                  accept_licenses: bool = False, skips: Skips | None = None) -> int:
+    skips = Skips() if skips is None else skips
     datasets = conn.execute(
         "select source_key, payload from raw.record where source = 'atn' and kind = 'dataset' order by source_key"
     ).fetchall()
     total = 0
     for d in datasets:
         ds, p = d["source_key"], d["payload"]
-        if not POSITION_VARS.issubset(p.get("variables") or []) or not overlaps(p, bbox):
+        if not POSITION_VARS.issubset(p.get("variables") or []):
+            log.warning("atn %s: skipped, no time/latitude/longitude columns", ds)
+            skips.add("missing_columns", ds)
+            continue
+        if not overlaps(p, bbox):
             continue
         marker = p.get("maxTime") or ""
         if marker and get_cursor(conn, "atn", f"events:{ds}") == marker:
@@ -125,6 +130,7 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             fetched = fetch_events(http, ds, p.get("variables", []), bbox)
         except HttpError as exc:
             log.warning("atn %s: skipped, %s", ds, exc)
+            skips.add("http_error", f"{ds}: {exc}")
             continue
         rows = fetched if limit is None else fetched[: max(0, limit - total)]
         put_records(conn, "atn", "event", [(event_key(ds, r), {**r, **ctx}) for r in rows], run_id)

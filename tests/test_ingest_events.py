@@ -7,7 +7,7 @@ import pytest
 
 from animalcentral.connectors import atn, movebank, obis
 from animalcentral.http import Http
-from animalcentral.ops import get_cursor
+from animalcentral.ops import Skips, get_cursor
 from animalcentral.raw import put_records
 
 pytestmark = pytest.mark.db
@@ -253,3 +253,35 @@ def test_movebank_logs_studies_skipped_for_size(db, httpx_mock, caplog):
         movebank.ingest_events(db, http(), None, max_locations=250_000)
     assert "1 Movebank studies skipped for size" in caplog.text and "50 (900000)" in caplog.text
     assert len(httpx_mock.get_requests()) == 1  # the big study was never requested
+
+
+# --- skips are reported to the caller, not only logged -------------------------------------------
+
+def test_atn_reports_skipped_datasets(db, httpx_mock):
+    broken = {**STANFORD, "datasetID": "atn_broken"}
+    seed(db, "atn", [("ioos_atn_contacts", CONTACTS), ("atn_broken", broken), ("stanford_import_ssm_public", STANFORD)])
+    httpx_mock.add_response(url=re.compile(r".*/tabledap/atn_broken\.csv\?.*"), status_code=400, text="bad")
+    httpx_mock.add_response(url=STANFORD_URL, text=ROWS_CSV)
+    skips = Skips()
+    assert atn.ingest_events(db, http(), None, skips=skips) == 2
+    assert skips.counts() == {"missing_columns": 1, "http_error": 1}
+    assert [d for k, d in skips.items if k == "missing_columns"] == ["ioos_atn_contacts"]
+    assert "atn_broken" in [d for k, d in skips.items if k == "http_error"][0]
+
+
+def test_movebank_reports_skipped_studies(db, httpx_mock):
+    seed_studies(db, [
+        {**MB_STUDY, "id": "40"},  # needs a license
+        {**MB_STUDY, "id": "41"},  # HTTP error
+        {**MB_STUDY, "id": "43"},  # unexpected response
+        {**MB_STUDY, "id": "50", "number_of_deployed_locations": "900000"},  # too big
+        MB_STUDY,
+    ])
+    httpx_mock.add_response(url=mb_url("40"), text=MB_LICENSE)
+    httpx_mock.add_response(url=mb_url("41"), status_code=400, text="bad request")
+    httpx_mock.add_response(url=mb_url("43"), text="<html>down for maintenance</html>")
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    skips = Skips()
+    assert movebank.ingest_events(db, http(), None, skips=skips, max_locations=250_000) == 2
+    assert skips.counts() == {"license": 1, "size": 1, "unexpected_response": 1, "http_error": 1}
+    assert ("license", "40") in skips.items and ("size", "50 (900000)") in skips.items

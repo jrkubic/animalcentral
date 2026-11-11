@@ -15,7 +15,7 @@ from typing import Callable, Iterable, Iterator
 from animalcentral.config import MOVEBANK_API, PILOT_BBOX, in_bbox
 from animalcentral.http import Http, HttpError
 from animalcentral.mappers.common import to_float
-from animalcentral.ops import get_cursor, set_cursor
+from animalcentral.ops import Skips, get_cursor, set_cursor
 from animalcentral.raw import put_records
 
 log = logging.getLogger(__name__)
@@ -123,7 +123,8 @@ def ingest_catalog(conn, http: Http, run_id: int) -> int:
 
 
 def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int | None = None,
-                  accept_licenses: bool = False, max_locations: int = 250_000) -> int:
+                  accept_licenses: bool = False, max_locations: int = 250_000,
+                  skips: Skips | None = None) -> int:
     """Fetch events for studies selected from the catalog.
 
     Studies are selected by their main location only: a study whose main location is outside the box
@@ -131,6 +132,7 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     """
     studies = [r["payload"] for r in conn.execute(
         "select payload from raw.record where source = %s and kind = 'study' order by source_key", (SOURCE,))]
+    skips = Skips() if skips is None else skips
     total, needs_license = 0, []
     too_big = [(s["id"], s.get("number_of_deployed_locations")) for s in studies
                if selected_for_events(s, bbox, float("inf")) and not selected_for_events(s, bbox, max_locations)]
@@ -149,9 +151,12 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             rows = fetch_events(http, sid, accept_license=accept_licenses, on_accept=remember)
         except LicenseNotAccepted:
             needs_license.append(sid)
+            skips.add("license", sid)
             continue
         except (HttpError, MovebankUnexpectedResponse) as exc:
             log.warning("movebank study %s: skipped, %s", sid, exc)
+            skips.add("unexpected_response" if isinstance(exc, MovebankUnexpectedResponse) else "http_error",
+                      f"{sid}: {exc}")
             continue
         clipped = clip_rows(rows, bbox)
         kept = clipped if limit is None else islice(clipped, max(0, limit - total))
@@ -167,6 +172,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     if needs_license:
         log.warning("%d Movebank studies need their license accepted (rerun with --accept-licenses): %s",
                     len(needs_license), ", ".join(needs_license[:20]))
+    for i, n in too_big:
+        skips.add("size", f"{i} ({n})")
     if too_big:
         log.warning("%d Movebank studies skipped for size (over %d locations each): %s", len(too_big), max_locations,
                     ", ".join(f"{i} ({n})" for i, n in too_big[:20]))
