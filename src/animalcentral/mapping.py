@@ -33,12 +33,17 @@ from (
   from canonical.event where source = %(source)s group by study_uid
 ) agg
 where agg.study_uid = s.uid and s.source = %(source)s
-  and (cardinality(s.taxa) = 0 or s.time_start is null or s.time_end is null or s.footprint is null
-       or s.time_end < agg.t1)
+  and (s.taxa is distinct from case when cardinality(s.taxa) = 0 then coalesce(agg.taxa, '{}') else s.taxa end
+       or s.time_start is distinct from coalesce(s.time_start, agg.t0)
+       or s.time_end is distinct from greatest(s.time_end, agg.t1)
+       or (s.footprint is null and agg.extent is not null))
 """
 EXISTING_STUDIES_SQL = "select uid from canonical.study where source = %s and uid = any(%s)"
+DELETE_STUDIES_SQL = "delete from canonical.study where source = %s and uid = any(%s)"  # cascades to its events
+CATALOG_KINDS = {"study", "dataset"}  # kinds that map to canonical.study; every other kind maps to events
 DELETE_EVENTS_SQL = "delete from canonical.event where source = %s and uid = any(%s)"
-DB_REJECTED = (psycopg.IntegrityError, psycopg.DataError)
+# PostGIS reports bad WKT (unclosed rings, parse errors) as SQLSTATE XX000, which psycopg raises as InternalError_.
+DB_REJECTED = (psycopg.IntegrityError, psycopg.DataError, psycopg.errors.InternalError_)
 
 
 def _describe(exc: BaseException) -> str:
@@ -56,7 +61,8 @@ def map_source(conn: psycopg.Connection, source: str, batch_size: int = 5000) ->
     """Map every raw record for `source`. Returns (records mapped, records quarantined)."""
     conn.execute("delete from raw.mapping_error where source = %s", (source,))
     ok = failed = 0
-    for index, (kind, fn) in enumerate(MAPPERS[source]):
+    for kind, fn in MAPPERS[source]:
+        catalog = kind in CATALOG_KINDS
         last = ""
         while True:
             rows = conn.execute(PAGE_SQL, (source, kind, last, batch_size)).fetchall()
@@ -95,9 +101,10 @@ def map_source(conn: psycopg.Connection, source: str, batch_size: int = 5000) ->
             if errors:
                 with conn.cursor() as cur:
                     cur.executemany(ERROR_SQL, [(source, kind, k, e) for k, e in errors])
-                if index > 0:  # event kinds: a quarantined key must not leave a stale canonical event behind
-                    conn.execute(DELETE_EVENTS_SQL, (source, [f"{source}:{k}" for k, _ in errors]))
-            if index == 0:  # fill study taxa/time/footprint before committing the catalog rewrite
+                # A quarantined key must not leave a stale canonical row behind (a study takes its events with it).
+                uids = [f"{source}:{k}" for k, _ in errors]
+                conn.execute(DELETE_STUDIES_SQL if catalog else DELETE_EVENTS_SQL, (source, uids))
+            if catalog:  # fill study taxa/time/footprint before committing the catalog rewrite
                 conn.execute(FINALIZE_SQL, {"source": source})
             ok += len(rows) - len(errors)
             failed += len(errors)

@@ -94,3 +94,93 @@ def test_finalize_grows_time_end_but_keeps_filled_values(db):
     map_source(db, "atn")
     second = db.execute("select time_end, time_start from canonical.study").fetchone()
     assert second["time_end"] > first["time_end"] and second["time_start"] == first["time_start"]
+
+
+OTN_DATASET = {"id": "ds-good", "title": "Good", "url": "https://example.test/ipt", "intellectualrights": "CC-BY 4.0",
+               "citation": "x", "extent": "POLYGON((-77 38,-76 38,-76 39,-77 39,-77 38))", "contacts": []}
+
+
+def test_malformed_postgis_geometry_is_quarantined_not_fatal(db):
+    put_records(db, "obis_otn", "dataset", [
+        ("ds-good", OTN_DATASET),
+        ("ds-bad", {**OTN_DATASET, "id": "ds-bad", "extent": "POLYGON((0 0,1 0,1 1,0 1))"}),  # ring not closed
+    ], None)
+    db.commit()
+    assert map_source(db, "obis_otn") == (1, 1)
+    assert [r["uid"] for r in db.execute("select uid from canonical.study")] == ["obis_otn:ds-good"]
+    err = db.execute("select source_key from raw.mapping_error").fetchone()
+    assert err["source_key"] == "ds-bad"
+
+
+BLANK_DATASET = {**DATASET, "minLongitude": "", "maxLongitude": "", "minLatitude": "", "maxLatitude": ""}
+
+
+def test_catalog_batches_are_finalized_before_each_commit(db, monkeypatch):
+    import psycopg
+    from psycopg.rows import dict_row
+    from animalcentral import mapping
+    from animalcentral.mappers import atn
+    from tests.conftest import TEST_URL
+
+    put_records(db, "atn", "dataset", [("d1", {**BLANK_DATASET, "datasetID": "d1"}),
+                                       ("d2", {**BLANK_DATASET, "datasetID": "d2"})], None)
+    put_records(db, "atn", "event", [("d1:1", {**ROW, "dataset_id": "d1"}), ("d2:1", {**ROW, "dataset_id": "d2"})], None)
+    db.commit()
+    map_source(db, "atn")
+    seen = []
+
+    def spy(key, payload):
+        if key == "d2":  # batch 1 (d1) is committed by now: a second connection sees only committed data
+            with psycopg.connect(TEST_URL, row_factory=dict_row) as other:
+                seen.append(other.execute("select taxa, footprint is not null f from canonical.study "
+                                          "where uid = 'atn:d1'").fetchone())
+        return atn.map_dataset(key, payload)
+
+    monkeypatch.setitem(mapping.MAPPERS, "atn", [("dataset", spy), ("event", atn.map_event)])
+    map_source(db, "atn", batch_size=1)
+    assert seen == [{"taxa": ["Thunnus thynnus"], "f": True}]
+
+
+def test_finalize_is_scoped_to_its_source(db):
+    from animalcentral.mappers import movebank
+    put_records(db, "atn", "dataset", [("stanford_import_ssm_public", DATASET)], None)
+    put_records(db, "atn", "event", [("s:1", ROW)], None)
+    put_records(db, "movebank", "study", [("7", {"id": "7", "name": "mb", "i_have_download_access": "true"})], None)
+    put_records(db, "movebank", "event", [("e1", {
+        "event_id": "e1", "timestamp": "2019-05-01 12:00:00.000", "location_long": "-75", "location_lat": "39",
+        "individual_local_identifier": "a", "tag_local_identifier": "t", "individual_taxon_canonical_name": "Pandion haliaetus",
+        "sensor_type_id": "653", "study_id": "7"})], None)
+    db.commit()
+    map_source(db, "movebank")
+    db.execute("update canonical.study set taxa = '{}' where source = 'movebank'")
+    db.commit()
+    map_source(db, "atn")  # must not refill the movebank study
+    assert db.execute("select taxa from canonical.study where source = 'movebank'").fetchone()["taxa"] == []
+
+
+def test_finalize_keeps_filled_footprint_grows_time_end_and_skips_unchanged_rows(db):
+    from animalcentral.mapping import FINALIZE_SQL
+    _seed_atn(db, [("s:1", ROW)])
+    map_source(db, "atn")
+    db.execute("update canonical.study set footprint = ST_GeomFromText('POINT(0 0)', 4326), "
+               "time_end = time_end - interval '1 day'")
+    db.commit()
+    db.execute(FINALIZE_SQL, {"source": "atn"})
+    db.commit()
+    row = db.execute("select ST_AsText(footprint) f, time_end >= (select max(ts) from canonical.event) ok, "
+                     "xmin::text x from canonical.study").fetchone()
+    assert row["f"] == "POINT(0 0)" and row["ok"]
+    db.execute(FINALIZE_SQL, {"source": "atn"})  # nothing would change now: the row is not rewritten
+    db.commit()
+    assert db.execute("select xmin::text x from canonical.study").fetchone()["x"] == row["x"]
+
+
+def test_quarantined_study_is_deleted_with_its_events(db):
+    _seed_atn(db, [("s:1", ROW)])
+    map_source(db, "atn")
+    put_records(db, "atn", "dataset", [("stanford_import_ssm_public", {**DATASET, "minLongitude": "oops"})], None)
+    db.commit()
+    ok, failed = map_source(db, "atn")
+    assert db.execute("select count(*) n from canonical.study").fetchone()["n"] == 0
+    assert db.execute("select count(*) n from canonical.event").fetchone()["n"] == 0
+    assert failed == 2  # the study, and its event ("study ... missing")
