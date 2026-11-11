@@ -1,0 +1,185 @@
+"""Command line: init-db, ingest, map, qc, report, serve."""
+from __future__ import annotations
+
+import logging
+from typing import Callable
+
+import typer
+
+from animalcentral import config
+from animalcentral.connectors import atn, movebank, obis
+from animalcentral.db import apply_schema, connect
+from animalcentral.http import Http
+from animalcentral.mapping import map_source
+from animalcentral.ops import Skips, finish_run, recent_runs, start_run
+from animalcentral.qc import run_qc
+
+app = typer.Typer(help="animalcentral: one catalog and map for animal tracking data.", no_args_is_help=True)
+SOURCES = ("atn", "obis_otn", "movebank")
+CONNECTORS = {"atn": atn, "obis_otn": obis, "movebank": movebank}
+SKIP_DETAILS_SHOWN = 10
+
+
+def _sources(name: str) -> tuple[str, ...]:
+    if name == "all":
+        return SOURCES
+    if name not in SOURCES:
+        raise typer.BadParameter(f"source must be one of {', '.join(SOURCES)} or all")
+    return (name,)
+
+
+def _http_for(source: str) -> Http:
+    if source == "movebank":
+        creds = config.movebank_credentials()
+        if not creds:
+            raise RuntimeError("Movebank needs MOVEBANK_USER and MOVEBANK_PASSWORD (a free movebank.org account)")
+        return Http(min_interval=1.0, auth=creds)
+    return Http(min_interval=0.2)
+
+
+def _counts_text(skips: Skips) -> str:
+    return ", ".join(f"{k}={n}" for k, n in sorted(skips.counts().items()))
+
+
+def _skip_message(skips: Skips) -> str:
+    """'skipped 3: license=2, size=1 (license: 40, 41; size: 50 (900000))' for the run's message column."""
+    by_kind: dict[str, list[str]] = {}
+    for kind, detail in skips.items:
+        by_kind.setdefault(kind, []).append(detail)
+    parts = []
+    for kind, details in sorted(by_kind.items()):
+        more = f" and {len(details) - SKIP_DETAILS_SHOWN} more" if len(details) > SKIP_DETAILS_SHOWN else ""
+        parts.append(f"{kind}: {', '.join(details[:SKIP_DETAILS_SHOWN])}{more}")
+    return f"skipped {len(skips)}: {_counts_text(skips)} ({'; '.join(parts)})"
+
+
+def _step(conn, source: str, step: str, fn: Callable[[int, Skips], tuple[int, int]], run_ids: list[int]) -> bool:
+    """Run one step as its own ops.ingest_run. A failure is recorded, never raised, so other steps still run.
+
+    `fn` returns (records, errors); everything it adds to `skips` counts as an error and goes in the message.
+    """
+    run_id = start_run(conn, source, step)
+    run_ids.append(run_id)
+    skips = Skips()
+    try:
+        records, errors = fn(run_id, skips)
+    except Exception as exc:  # one source failing must not stop the others
+        conn.rollback()
+        message = f"{type(exc).__name__}: {exc}"
+        if skips:
+            message += f" ({_skip_message(skips)})"
+        finish_run(conn, run_id, status="failed", message=message)
+        typer.secho(f"{source} {step}: failed: {exc}", fg="red", err=True)
+        return False
+    finish_run(conn, run_id, status="ok", records=records, errors=errors + len(skips),
+               message=_skip_message(skips) if skips else None)
+    line = f"{source} {step}: {records} records"
+    if errors:
+        line += f", {errors} quarantined"
+    if skips:
+        line += f", {len(skips)} skipped ({_counts_text(skips)})"
+    typer.echo(line)
+    return True
+
+
+def _qc_step(conn, run_ids: list[int]) -> None:
+    _step(conn, "all", "qc", lambda run_id, skips: (sum(run_qc(conn).values()), 0), run_ids)
+
+
+def _print_report(conn, run_ids: list[int] | None = None) -> None:
+    runs = recent_runs(conn) if run_ids is None else recent_runs(conn, limit=max(len(run_ids), 1))
+    for r in reversed(runs):
+        if run_ids is None or r["id"] in run_ids:
+            typer.echo(f"{r['started_at']:%Y-%m-%d %H:%M}  {r['source']:<9} {r['step']:<8} {r['status']:<7} "
+                       f"records={r['records']:<8} errors={r['errors']:<6} {r['message'] or ''}")
+    for e in conn.execute("select source, kind, count(*) as n from raw.mapping_error group by 1, 2 order by 1, 2"):
+        typer.echo(f"mapping errors  {e['source']}/{e['kind']}: {e['n']}")
+
+
+@app.callback()
+def _setup(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
+    logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(levelname)s %(message)s")
+
+
+@app.command("init-db")
+def init_db() -> None:
+    """Create or update the database schema."""
+    with connect() as conn:
+        apply_schema(conn)
+    typer.echo("schema ready")
+
+
+@app.command()
+def ingest(
+    source: str = typer.Argument("all", help="atn | obis_otn | movebank | all"),
+    catalog: bool = typer.Option(False, "--catalog", help="Only fetch study metadata (global)."),
+    events: bool = typer.Option(False, "--events", help="Only fetch events in the pilot region."),
+    then_map: bool = typer.Option(True, "--map/--no-map", help="Map to canonical and run QC afterwards."),
+    accept_licenses: bool = typer.Option(
+        False, "--accept-licenses", help="Accept each Movebank study's license on your account so its data can be "
+        "downloaded (stored in ops.accepted_license). Without it, studies that need a license are listed as skipped."),
+    limit: int | None = typer.Option(None, help="Cap events per source, for trial runs."),
+    max_locations: int = typer.Option(250_000, help="Movebank: skip studies with more deployed locations than this."),
+) -> None:
+    """Fetch from sources into the raw store, then map and run QC. Neither --catalog nor --events means both."""
+    names = _sources(source)
+    do_catalog, do_events = catalog or not events, events or not catalog
+    run_ids: list[int] = []
+    with connect() as conn:
+        for name in names:
+            try:
+                http = _http_for(name)
+            except RuntimeError as exc:
+                run_id = start_run(conn, name, "catalog" if do_catalog else "events")
+                run_ids.append(run_id)
+                finish_run(conn, run_id, status="failed", message=str(exc))
+                typer.secho(f"{name}: failed: {exc}", fg="red", err=True)
+                continue
+            module = CONNECTORS[name]
+            if do_catalog:
+                _step(conn, name, "catalog",
+                      lambda run_id, skips: (module.ingest_catalog(conn, http, run_id), 0), run_ids)
+            if do_events:
+                extra = {"max_locations": max_locations} if name == "movebank" else {}
+                _step(conn, name, "events", lambda run_id, skips: (module.ingest_events(
+                    conn, http, run_id, limit=limit, accept_licenses=accept_licenses, skips=skips, **extra), 0),
+                    run_ids)
+            if then_map:
+                _step(conn, name, "map", lambda run_id, skips: map_source(conn, name), run_ids)
+        if then_map:
+            _qc_step(conn, run_ids)
+        typer.echo("\nIngest report")
+        _print_report(conn, run_ids)
+
+
+@app.command("map")
+def map_cmd(source: str = typer.Argument("all")) -> None:
+    """Re-map raw records to canonical without downloading again, then run QC."""
+    run_ids: list[int] = []
+    with connect() as conn:
+        for name in _sources(source):
+            _step(conn, name, "map", lambda run_id, skips: map_source(conn, name), run_ids)
+        _qc_step(conn, run_ids)
+
+
+@app.command()
+def qc() -> None:
+    """Recompute QC flags and refresh the tile views."""
+    with connect() as conn:
+        for flag, n in run_qc(conn).items():
+            typer.echo(f"{flag}: {n}")
+
+
+@app.command()
+def report() -> None:
+    """Show recent runs (counts, skips) and mapping errors per source."""
+    with connect() as conn:
+        _print_report(conn)
+
+
+@app.command()
+def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+    """Run the API and map page."""
+    import uvicorn
+
+    uvicorn.run("animalcentral.api:app", host=host, port=port)
