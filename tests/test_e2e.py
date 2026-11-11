@@ -50,12 +50,13 @@ class Router:
         elif url.host == "api.obis.org":
             if url.path.endswith("/v3/dataset"):
                 return httpx.Response(200, text=fixture("obis_datasets.json"))
-            if url.path.endswith("/v3/occurrence") and q["datasetid"] == BASS:
+            if url.path.endswith("/v3/occurrence") and q.get("datasetid") == BASS:
                 return httpx.Response(200, text=fixture("obis_occurrences.json"))
         elif url.host == "www.movebank.org":
-            if q["entity_type"] == "study":
+            assert request.headers.get("authorization", "").startswith("Basic "), "Movebank call without basic auth"
+            if q.get("entity_type") == "study":
                 return httpx.Response(200, text=fixture("movebank_studies.csv"))
-            if q["entity_type"] == "event" and q["study_id"] in ("900001", "900002"):
+            if q.get("entity_type") == "event" and q.get("study_id") in ("900001", "900002"):
                 sid = q["study_id"]
                 terms = license_page(sid)
                 if "license-md5" not in q:  # Movebank answers every download with the terms first
@@ -107,7 +108,9 @@ def test_studies_from_all_three_sources_in_one_box(pipeline):
     assert {s["source"] for s in in_box} == SOURCES
     uids = {s["uid"] for s in in_box}
     assert {"atn:atn_e2e_tuna", "atn:atn_e2e_osprey", f"obis_otn:{BASS}", "movebank:900001", "movebank:900002"} <= uids
-    assert f"obis_otn:{PACIFIC}" not in uids and "movebank:900003" not in uids
+    assert f"obis_otn:{PACIFIC}" not in uids and "movebank:900003" not in uids and "movebank:900004" not in uids
+    missing = [s["uid"] for s in in_box if not (s["license"] and s["citation"])]
+    assert not missing, f"studies without license or citation: {missing}"
     everything = {s["uid"]: s for s in client.get("/api/studies").json()}
     assert everything["movebank:900003"]["access"] == "metadata_only"
     assert everything["movebank:900002"]["redistributable"] is False
@@ -158,7 +161,7 @@ def test_every_step_of_every_source_was_recorded(pipeline):
         for step in ("catalog", "events", "map"):
             assert got[(s, step)]["status"] == "ok", (s, step)
     assert got[("all", "qc")]["status"] == "ok" and len(got) == 10
-    assert got[("movebank", "catalog")]["records"] == 3
+    assert got[("movebank", "catalog")]["records"] == 4
     assert got[("movebank", "events")]["records"] == 5 and got[("movebank", "events")]["errors"] == 0
     assert got[("atn", "events")]["records"] == 5 and got[("obis_otn", "events")]["records"] == 2
     assert all(got[(s, "map")]["errors"] == 0 for s in SOURCES)
