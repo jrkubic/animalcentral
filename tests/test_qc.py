@@ -119,3 +119,104 @@ def test_flagged_events_drop_out_of_tracks_after_qc(db):
     seed(db, m)
     run_qc(db)
     assert db.execute("select n_points from tiles.tracks").fetchone()["n_points"] == 2
+
+
+def test_deployment_event_between_fixes_is_not_flagged_for_speed(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0, sensor="gps", lc="gps"),
+                event("e2", dep, -74.0, 35.0, minutes=1, sensor="deployment", lc="user"),
+                event("e3", dep, -75.0, 35.001, minutes=10, sensor="gps", lc="gps")]
+    seed(db, m)
+    run_qc(db)
+    assert all(v[0] == [] for v in flags(db).values())
+
+
+def test_low_class_argos_fix_does_not_poison_next_fix(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -70.0, 35.0, minutes=10, lc="B"),
+                event("e3", dep, -75.0, 35.001, minutes=20)]
+    seed(db, m)
+    run_qc(db)
+    f = flags(db)
+    assert f["e2"][0] == ["low_argos_class"] and f["e3"][0] == []
+
+
+def test_null_class_argos_fix_is_still_speed_checked(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0, lc=None), event("e2", dep, -74.9, 35.0, minutes=1, lc=None)]
+    seed(db, m)
+    run_qc(db)
+    assert flags(db)["e2"][0] == ["speed"]
+
+
+def test_same_timestamp_different_place_is_flagged(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.0, 35.001)]
+    seed(db, m)
+    run_qc(db)
+    assert flags(db)["e2"][0] == ["speed"] and flags(db)["e1"][0] == []
+
+
+def test_same_timestamp_same_place_is_not_flagged(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.0, 35.0)]
+    seed(db, m)
+    run_qc(db)
+    assert all(v[0] == [] for v in flags(db).values())
+
+
+def test_dup_of_is_cleared_when_duplicate_goes_away(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank")
+    a.event.append(event("atn:e1", dep_a, -75.0, 35.0, study_uid="s1", source="atn"))
+    b.event.append(event("movebank:e1", dep_b, -75.0003, 35.0, study_uid="s2", source="movebank"))
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    assert flags(db)["movebank:e1"] == (["duplicate"], "atn:e1")
+    db.execute("delete from canonical.event where uid = 'atn:e1'")
+    db.commit()
+    run_qc(db)
+    assert flags(db)["movebank:e1"] == ([], None)
+
+
+def test_duplicate_points_at_smallest_uid(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank")
+    a.event += [event("atn:e2", dep_a, -75.0, 35.0, study_uid="s1", source="atn"),
+                event("atn:e1", dep_a, -75.0, 35.0001, study_uid="s1", source="atn")]
+    b.event.append(event("movebank:e1", dep_b, -75.0, 35.0, study_uid="s2", source="movebank"))
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    assert flags(db)["movebank:e1"] == (["duplicate"], "atn:e1")
+
+
+def test_duplicate_needs_same_sensor_type(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank")
+    a.event.append(event("atn:e1", dep_a, -75.0, 35.0, study_uid="s1", source="atn", sensor="argos"))
+    b.event.append(event("movebank:e1", dep_b, -75.0, 35.0, study_uid="s2", source="movebank",
+                         sensor="gps", lc="gps"))
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    assert all(v == ([], None) for v in flags(db).values())
+
+
+def test_duplicate_needs_same_species(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank", species="Pandion haliaetus")
+    a.event.append(event("atn:e1", dep_a, -75.0, 35.0, study_uid="s1", source="atn"))
+    b.event.append(event("movebank:e1", dep_b, -75.0, 35.0, study_uid="s2", source="movebank",
+                         species="Pandion haliaetus"))
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    assert all(v == ([], None) for v in flags(db).values())
+
+
+def test_conflicting_species_limits_use_the_lowest(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.0, 35.01, minutes=1)]  # about 18 m/s
+    seed(db, m)
+    db.execute("insert into ops.speed_limit values ('Caretta caretta', 100), ('caretta caretta', 5)")
+    db.commit()
+    run_qc(db)
+    assert flags(db)["e2"][0] == ["speed"]

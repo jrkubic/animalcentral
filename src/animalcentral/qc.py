@@ -21,7 +21,7 @@ from animalcentral.config import DEFAULT_MAX_SPEED_MPS, DUP_DISTANCE_M, DUP_WIND
 APPLY = """
 with low as (
   select uid from canonical.event
-  where sensor_type = 'argos' and loc_quality in ('B', 'Z')
+  where sensor_type = 'argos' and coalesce(loc_quality, '') in ('B', 'Z')
 ),
 fixes as (
   select e.uid, e.scientific_name,
@@ -29,7 +29,7 @@ fixes as (
          extract(epoch from e.ts - lag(e.ts) over w) as dt
   from canonical.event e
   where e.sensor_type not in ('acoustic', 'deployment')
-    and not (e.sensor_type = 'argos' and e.loc_quality in ('B', 'Z'))
+    and not (e.sensor_type = 'argos' and coalesce(e.loc_quality, '') in ('B', 'Z'))
   window w as (partition by e.deployment_uid order by e.ts, e.uid)
 ),
 fast as (
@@ -41,35 +41,42 @@ fast as (
                (select min(l.max_mps) from ops.speed_limit l
                 where lower(l.scientific_name) = lower(f.scientific_name)), %(default)s)))
 ),
+multi as (  -- only species seen in more than one source can have cross-source duplicates
+  select lower(scientific_name) as sp from canonical.event
+  group by 1 having count(distinct source) > 1
+),
 dup as (
   select distinct on (a.uid) a.uid, b.uid as other
   from canonical.event a
+  join multi on multi.sp = lower(a.scientific_name)
   join canonical.event b
-    on b.source <> a.source
-   and lower(b.scientific_name) = lower(a.scientific_name)
+    on lower(b.scientific_name) = multi.sp
+   and b.source <> a.source
+   and b.sensor_type = a.sensor_type
    and b.ts between a.ts - %(window)s::interval and a.ts + %(window)s::interval
-   and b.uid < a.uid
+   and (b.uid < a.uid) is true  -- keeps the planner from turning this into a pkey range scan per row
    and ST_DWithin(a.geom::geography, b.geom::geography, %(dist)s)
   order by a.uid, b.uid
 ),
+flagged as (
+  select uid, 1 as ord, 'low_argos_class' as flag, null::text as other from low
+  union all select uid, 2, 'speed', null from fast
+  union all select uid, 3, 'duplicate', other from dup
+),
 want as (
-  select e.uid,
-         array_remove(array[
-           case when low.uid is not null then 'low_argos_class' end,
-           case when fast.uid is not null then 'speed' end,
-           case when dup.uid is not null then 'duplicate' end], null) as flags,
-         dup.other
-  from canonical.event e
-  left join low on low.uid = e.uid
-  left join fast on fast.uid = e.uid
-  left join dup on dup.uid = e.uid
-  where low.uid is not null or fast.uid is not null or dup.uid is not null
+  select uid, array_agg(flag order by ord) as flags, max(other) as other
+  from flagged group by uid
+),
+touch as (  -- rows that carry flags now, plus rows that should: nothing else is visited
+  select uid from canonical.event where cardinality(qc_flags) > 0 or dup_of is not null
+  union
+  select uid from want
 )
 update canonical.event e
 set qc_flags = coalesce(w.flags, '{}'), dup_of = w.other
-from canonical.event c
-left join want w on w.uid = c.uid
-where e.uid = c.uid
+from touch t
+left join want w on w.uid = t.uid
+where e.uid = t.uid
   and (e.qc_flags is distinct from coalesce(w.flags, '{}') or e.dup_of is distinct from w.other)
 """
 
