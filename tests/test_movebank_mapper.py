@@ -49,3 +49,21 @@ def test_argos_event_keeps_class():
 def test_unknown_sensor_is_kept_visible():
     (e,) = movebank.map_event("103", {**EVENT, "sensor_type_id": "999"}).event
     assert e["sensor_type"] == "other:999"
+
+
+def test_study_with_out_of_range_main_location_has_no_footprint():
+    for lat, lon in (("95", "10"), ("10", "-200"), ("", "10")):
+        (s,) = movebank.map_study("45", {**STUDY, "main_location_lat": lat, "main_location_long": lon}).study
+        assert s["footprint"] is None
+
+
+def test_loc_quality_by_sensor():
+    q = lambda sid, lc="": movebank.map_event("1", {**EVENT, "sensor_type_id": sid, "argos_lc": lc}).event[0]["loc_quality"]
+    assert q("3090218818") == "gps" and q("653") == "gps"
+    assert q("673") is None and q("3886361") is None and q("1239574236") is None and q("999") is None
+    assert q("82798", "b") == "B" and q("82798") is None
+
+
+def test_confirmed_sensor_ids():
+    sensor = lambda sid: movebank.map_event("1", {**EVENT, "sensor_type_id": sid}).event[0]["sensor_type"]
+    assert [sensor(i) for i in ("3090218818", "3886361", "1239574236", "673")] == ["gps", "light-level", "acoustic", "radio"]
