@@ -1,0 +1,121 @@
+import pytest
+
+from animalcentral.canonical import write
+from animalcentral.mappers.common import Mapped
+from animalcentral.qc import run_qc
+from tests.factories import event, study, track
+
+pytestmark = pytest.mark.db
+
+
+def flags(db):
+    return {r["uid"]: (r["qc_flags"], r["dup_of"])
+            for r in db.execute("select uid, qc_flags, dup_of from canonical.event")}
+
+
+def seed(db, *tracks_and_events, studies=(("s1", "atn"),)):
+    for uid, source in studies:
+        write(db, Mapped(study=[study(uid, source)]))
+    for m in tracks_and_events:
+        write(db, m)
+    db.commit()
+
+
+def test_low_argos_class_flagged(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75, 35, lc="B"), event("e2", dep, -75.01, 35, minutes=60, lc="2")]
+    seed(db, m)
+    run_qc(db)
+    assert flags(db)["e1"][0] == ["low_argos_class"] and flags(db)["e2"][0] == []
+
+
+def test_impossible_speed_flagged(db):
+    m, dep = track()
+    # 0.1 degree of longitude at 35N is about 9.1 km; covering that in 1 minute is about 150 m/s
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -74.9, 35.0, minutes=1)]
+    seed(db, m)
+    counts = run_qc(db)
+    assert flags(db)["e1"][0] == [] and flags(db)["e2"][0] == ["speed"] and counts["speed"] == 1
+
+
+def test_species_speed_limit_override(db):
+    m, dep = track()
+    # about 1.1 km in 1 minute is about 18 m/s: fine by default, too fast for a 5 m/s species limit
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.0, 35.01, minutes=1)]
+    seed(db, m)
+    run_qc(db)
+    assert flags(db)["e2"][0] == []
+    db.execute("insert into ops.speed_limit values ('Caretta caretta', 5)")
+    db.commit()
+    run_qc(db)
+    assert flags(db)["e2"][0] == ["speed"]
+    db.execute("delete from ops.speed_limit")
+    db.commit()
+    run_qc(db)  # flags are recomputed, so a removed limit clears the flag
+    assert flags(db)["e2"][0] == []
+
+
+def test_acoustic_and_deployment_events_skip_speed_check(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0, sensor="acoustic", lc="receiver"),
+                event("e2", dep, -74.0, 35.0, minutes=1, sensor="acoustic", lc="receiver"),
+                event("e3", dep, -73.0, 35.0, minutes=2, sensor="deployment", lc="user")]
+    seed(db, m)
+    assert run_qc(db)["speed"] == 0
+
+
+def test_cross_source_duplicate_flagged(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank")
+    a.event.append(event("atn:e1", dep_a, -75.0, 35.0, study_uid="s1", source="atn"))
+    b.event.append(event("movebank:e1", dep_b, -75.0003, 35.0, minutes=0, study_uid="s2", source="movebank"))
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    f = flags(db)
+    assert f["movebank:e1"] == (["duplicate"], "atn:e1") and f["atn:e1"] == ([], None)
+
+
+def test_cross_source_far_or_late_is_not_a_duplicate(db):
+    a, dep_a = track("s1", "atn")
+    b, dep_b = track("s2", "movebank")
+    a.event.append(event("atn:e1", dep_a, -75.0, 35.0, study_uid="s1", source="atn"))
+    b.event += [event("movebank:far", dep_b, -75.002, 35.0, study_uid="s2", source="movebank"),  # ~180 m
+                event("movebank:late", dep_b, -75.0, 35.0, minutes=2, study_uid="s2", source="movebank")]
+    seed(db, a, b, studies=(("s1", "atn"), ("s2", "movebank")))
+    run_qc(db)
+    assert all("duplicate" not in v[0] for v in flags(db).values())
+
+
+def test_same_source_is_not_a_duplicate(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.0, 35.0)]
+    seed(db, m)
+    run_qc(db)
+    assert all("duplicate" not in v[0] for v in flags(db).values())
+
+
+def test_qc_is_idempotent_and_does_not_rewrite_rows(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75, 35, lc="B"), event("e2", dep, -74.9, 35.0, minutes=1)]
+    seed(db, m)
+    first = run_qc(db)
+    xmin = db.execute("select uid, xmin::text from canonical.event order by uid").fetchall()
+    assert run_qc(db) == first
+    assert db.execute("select uid, xmin::text from canonical.event order by uid").fetchall() == xmin
+
+
+def test_qc_refreshes_tile_views(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.01, 35.0, minutes=60)]
+    seed(db, m)
+    run_qc(db)
+    assert db.execute("select n_points from tiles.tracks").fetchone()["n_points"] == 2
+
+
+def test_flagged_events_drop_out_of_tracks_after_qc(db):
+    m, dep = track()
+    m.event += [event("e1", dep, -75.0, 35.0), event("e2", dep, -75.01, 35.0, minutes=60),
+                event("e3", dep, -75.02, 35.0, minutes=120, lc="Z")]
+    seed(db, m)
+    run_qc(db)
+    assert db.execute("select n_points from tiles.tracks").fetchone()["n_points"] == 2
