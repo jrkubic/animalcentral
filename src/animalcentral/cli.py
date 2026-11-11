@@ -32,7 +32,8 @@ def _http_for(source: str) -> Http:
     if source == "movebank":
         creds = config.movebank_credentials()
         if not creds:
-            raise RuntimeError("Movebank needs MOVEBANK_USER and MOVEBANK_PASSWORD (a free movebank.org account)")
+            raise RuntimeError("Movebank needs MOVEBANK_USER and MOVEBANK_PASSWORD (a free movebank.org account): set them in "
+                ".env and run `uv run --env-file .env animalcentral ...`")
         return Http(min_interval=1.0, auth=creds)
     return Http(min_interval=0.2)
 
@@ -71,7 +72,7 @@ def _step(conn, source: str, step: str, fn: Callable[[int, Skips], tuple[int, in
         finish_run(conn, run_id, status="failed", message=message)
         typer.secho(f"{source} {step}: failed: {exc}", fg="red", err=True)
         return False
-    finish_run(conn, run_id, status="ok", records=records, errors=errors + len(skips),
+    finish_run(conn, run_id, status="ok", records=records, errors=errors + skips.error_count(),
                message=_skip_message(skips) if skips else None)
     line = f"{source} {step}: {records} records"
     if errors:
@@ -138,7 +139,7 @@ def ingest(
             module = CONNECTORS[name]
             if do_catalog:
                 _step(conn, name, "catalog",
-                      lambda run_id, skips: (module.ingest_catalog(conn, http, run_id), 0), run_ids)
+                      lambda run_id, skips: (module.ingest_catalog(conn, http, run_id, skips=skips), 0), run_ids)
             if do_events:
                 extra = {"max_locations": max_locations} if name == "movebank" else {}
                 _step(conn, name, "events", lambda run_id, skips: (module.ingest_events(

@@ -89,13 +89,19 @@ def overlaps(p: dict, bbox) -> bool:
     return not (x1 < bbox[0] or x0 > bbox[2] or y1 < bbox[1] or y0 > bbox[3])
 
 
-def ingest_catalog(conn: psycopg.Connection, http: Http, run_id: int) -> int:
+def ingest_catalog(conn: psycopg.Connection, http: Http, run_id: int, *, skips: Skips | None = None) -> int:
+    skips = Skips() if skips is None else skips
     n = 0
     for row in fetch_catalog(http):
         ds, marker = row["datasetID"], row.get("maxTime") or ""
         if marker and get_cursor(conn, "atn", f"info:{ds}") == marker:
             continue
-        info = fetch_info(http, ds)
+        try:
+            info = fetch_info(http, ds)
+        except (HttpError, KeyError) as exc:  # one bad info page must not block the datasets after it
+            log.warning("atn %s: catalog entry skipped, %s", ds, exc)
+            skips.add("http_error", f"{ds}: {exc!r}" if isinstance(exc, KeyError) else f"{ds}: {exc}")
+            continue
         put_records(conn, "atn", "dataset", [(ds, {**row, **info})], run_id)
         if marker:
             set_cursor(conn, "atn", f"info:{ds}", marker)
@@ -114,8 +120,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     for d in datasets:
         ds, p = d["source_key"], d["payload"]
         if not POSITION_VARS.issubset(p.get("variables") or []):
-            log.warning("atn %s: skipped, no time/latitude/longitude columns", ds)
-            skips.add("missing_columns", ds)
+            log.info("atn %s: not a track dataset (no time/latitude/longitude columns)", ds)
+            skips.add("not_tracks", ds)
             continue
         if not overlaps(p, bbox):
             continue

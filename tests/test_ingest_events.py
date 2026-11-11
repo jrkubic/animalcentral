@@ -264,8 +264,8 @@ def test_atn_reports_skipped_datasets(db, httpx_mock):
     httpx_mock.add_response(url=STANFORD_URL, text=ROWS_CSV)
     skips = Skips()
     assert atn.ingest_events(db, http(), None, skips=skips) == 2
-    assert skips.counts() == {"missing_columns": 1, "http_error": 1}
-    assert [d for k, d in skips.items if k == "missing_columns"] == ["ioos_atn_contacts"]
+    assert skips.counts() == {"not_tracks": 1, "http_error": 1}
+    assert [d for k, d in skips.items if k == "not_tracks"] == ["ioos_atn_contacts"]
     assert "atn_broken" in [d for k, d in skips.items if k == "http_error"][0]
 
 
@@ -285,3 +285,30 @@ def test_movebank_reports_skipped_studies(db, httpx_mock):
     assert movebank.ingest_events(db, http(), None, skips=skips, max_locations=250_000) == 2
     assert skips.counts() == {"license": 1, "size": 1, "unexpected_response": 1, "http_error": 1}
     assert ("license", "40") in skips.items and ("size", "50 (900000)") in skips.items
+
+
+def test_atn_catalog_survives_a_failing_info_page(db, httpx_mock):
+    csv = CATALOG_CSV + 'atn_good,"Good",ATN,-76,-75,30,31,2019-01-01T00:00:00Z,2019-02-01T00:00:00Z,x\n'
+    httpx_mock.add_response(url=re.compile(r".*/tabledap/allDatasets\.csv.*"), text=csv)
+    httpx_mock.add_response(url=re.compile(r".*/info/ioos_atn_contacts/index\.csv"), status_code=500, text="oops")
+    httpx_mock.add_response(url=re.compile(r".*/info/atn_good/index\.csv"), text=INFO_CSV)
+    skips = Skips()
+    assert atn.ingest_catalog(db, Http(retries=0, sleep=lambda s: None), None, skips=skips) == 1
+    assert count(db, "atn", "dataset") == 1
+    assert skips.counts() == {"http_error": 1} and "ioos_atn_contacts" in skips.items[0][1]
+    assert get_cursor(db, "atn", "info:ioos_atn_contacts") is None
+
+
+def test_movebank_license_acceptance_survives_a_later_rollback(db, httpx_mock, monkeypatch):
+    seed_studies(db, [MB_STUDY])
+    httpx_mock.add_response(url=mb_url("42"), text=MB_LICENSE)
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+
+    def boom(*a, **k):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(movebank, "put_records", boom)
+    with pytest.raises(RuntimeError):
+        movebank.ingest_events(db, http(), None, accept_licenses=True)
+    db.rollback()
+    assert len(licenses(db)) == 1

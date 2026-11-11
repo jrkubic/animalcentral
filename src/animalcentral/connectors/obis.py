@@ -54,7 +54,7 @@ def _overlaps(ext, bbox) -> bool:
     return not (ext[2] < bbox[0] or ext[0] > bbox[2] or ext[3] < bbox[1] or ext[1] > bbox[3])
 
 
-def ingest_catalog(conn, http: Http, run_id: int) -> int:
+def ingest_catalog(conn, http: Http, run_id: int, *, skips: Skips | None = None) -> int:
     datasets = fetch_datasets(http)
     put_records(conn, SOURCE, "dataset", [(d["id"], d) for d in datasets], run_id)
     conn.commit()

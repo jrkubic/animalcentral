@@ -115,7 +115,7 @@ def selected_for_events(s: dict, bbox, max_locations: int) -> bool:
     return n is None or n <= max_locations
 
 
-def ingest_catalog(conn, http: Http, run_id: int) -> int:
+def ingest_catalog(conn, http: Http, run_id: int, *, skips: Skips | None = None) -> int:
     studies = fetch_studies(http)
     put_records(conn, SOURCE, "study", [(s["id"], s) for s in studies], run_id)
     conn.commit()
@@ -146,6 +146,7 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
                 "insert into ops.accepted_license (source, study_id, md5, terms) values (%s, %s, %s, %s) "
                 "on conflict (source, study_id) do update set md5 = excluded.md5, terms = excluded.terms, "
                 "accepted_at = now()", (SOURCE, sid, md5, terms))
+            conn.commit()  # Movebank has recorded the acceptance; a later rollback must not forget it
 
         try:
             rows = fetch_events(http, sid, accept_license=accept_licenses, on_accept=remember)

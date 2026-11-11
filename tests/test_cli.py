@@ -30,7 +30,7 @@ class FakeConnector:
         self.catalog, self.events, self.skip_items, self.fail_events = catalog, events, skips, fail_events
         self.calls = []
 
-    def ingest_catalog(self, conn, http, run_id):
+    def ingest_catalog(self, conn, http, run_id, **kw):
         self.calls.append(("catalog", {}))
         return self.catalog
 

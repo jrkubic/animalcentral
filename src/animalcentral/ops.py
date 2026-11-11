@@ -21,6 +21,12 @@ class Skips:
     def counts(self) -> dict[str, int]:
         return dict(Counter(kind for kind, _ in self.items))
 
+    # Kinds that are notes, not failures: they are reported but do not count as errors.
+    NOTE_KINDS = frozenset({"not_tracks"})
+
+    def error_count(self) -> int:
+        return sum(1 for kind, _ in self.items if kind not in self.NOTE_KINDS)
+
     def __len__(self) -> int:
         return len(self.items)
 
