@@ -1826,7 +1826,7 @@ def test_missing_organism_goes_to_unknown_individual():
 
 
 def test_release_record_is_deployment():
-    (e,) = otn.map_occurrence("x", {**OCC, "samplingProtocol": "tag release"}).event
+    (e,) = otn.map_occurrence("x", {**OCC, "samplingProtocol": "tracking tags"}).event
     assert e["sensor_type"] == "deployment" and e["loc_quality"] == "user"
 
 
@@ -1869,7 +1869,7 @@ def _sensor(protocol: str) -> tuple[str, str | None]:
     text = protocol.lower()
     if not text or "acoustic" in text:
         return "acoustic", "receiver"
-    if "release" in text or "tagging" in text:
+    if text == "tracking tags" or "release" in text or "tagging" in text:  # OTN release records say "tracking tags"
         return "deployment", "user"
     return text, None
 
@@ -2086,8 +2086,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
     total, needs_license = 0, []
     for s in (s for s in studies if selected_for_events(s, bbox, max_locations)):
         sid, marker = s["id"], s.get("timestamp_last_deployed_location") or ""
-        if get_cursor(conn, SOURCE, f"events:{sid}") == marker:
-            continue
+        if marker and get_cursor(conn, SOURCE, f"events:{sid}") == marker:
+            continue  # unchanged since the last complete fetch (an empty marker never counts)
 
         def remember(md5: str, terms: str, sid: str = sid) -> None:
             conn.execute(
@@ -2100,12 +2100,12 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
         except LicenseNotAccepted:
             needs_license.append(sid)
             continue
-        rows = clip_rows(rows, bbox)
-        if limit is not None:
-            rows = rows[: max(0, limit - total)]
+        fetched = clip_rows(rows, bbox)
+        rows = fetched if limit is None else fetched[: max(0, limit - total)]
         ctx = {"study_id": sid, "license": s.get("license_type") or ""}
         total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in rows], run_id)
-        set_cursor(conn, SOURCE, f"events:{sid}", marker)
+        if marker and len(rows) == len(fetched):  # only a complete fetch advances the cursor
+            set_cursor(conn, SOURCE, f"events:{sid}", marker)
         conn.commit()
         if limit is not None and total >= limit:
             break
@@ -2360,7 +2360,7 @@ update canonical.study s set
 from (
   select study_uid,
          array_agg(distinct scientific_name) filter (where scientific_name is not null) as taxa,
-         min(ts) as t0, max(ts) as t1, ST_Envelope(ST_Collect(geom)) as extent
+         min(ts) as t0, max(ts) as t1, ST_SetSRID(ST_Extent(geom)::geometry, 4326) as extent
   from canonical.event group by study_uid
 ) agg
 where agg.study_uid = s.uid
@@ -2591,8 +2591,8 @@ def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEE
             DUPLICATE, {"window": f"{DUP_WINDOW_SECONDS} seconds", "dist": DUP_DISTANCE_M}
         ).rowcount,
     }
-    conn.execute("refresh materialized view tiles.tracks")
-    conn.execute("refresh materialized view tiles.receiver_detections")
+    conn.execute("refresh materialized view concurrently tiles.tracks")
+    conn.execute("refresh materialized view concurrently tiles.receiver_detections")
     conn.commit()
     return counts
 ```

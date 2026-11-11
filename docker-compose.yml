@@ -1,0 +1,26 @@
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    environment:
+      POSTGRES_USER: animalcentral
+      POSTGRES_PASSWORD: animalcentral
+      POSTGRES_DB: animalcentral
+    shm_size: 1g  # parallel vacuum / hash joins at millions of rows exhaust the 64MB default
+    ports: ["127.0.0.1:5433:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db-init/01-test-db.sql:/docker-entrypoint-initdb.d/01-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U animalcentral"]
+      interval: 5s
+      retries: 20
+  martin:
+    image: ghcr.io/maplibre/martin:v0.13.0
+    command: ["--config", "/config/martin.yaml"]
+    volumes: ["./martin:/config:ro"]
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+volumes:
+  pgdata: {}

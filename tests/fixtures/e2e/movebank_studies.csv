@@ -1,0 +1,5 @@
+id,name,license_type,main_location_lat,main_location_long,taxon_ids,timestamp_first_deployed_location,timestamp_last_deployed_location,principal_investigator_name,contact_person_name,citation,i_have_download_access,i_can_see_data,is_test,number_of_deployed_locations
+900001,SYNTHETIC FIXTURE: osprey tracks,CC_BY,39.2,-75.1,Pandion haliaetus,2019-05-01 12:00:00.000,2019-05-02 06:00:00.000,Fixture PI,,Synthetic fixture 900001,true,true,false,4
+900002,SYNTHETIC FIXTURE: custom-licence gannet study,CUSTOM,38.0,-74.0,Morus bassanus,2018-03-01 00:00:00.000,2018-03-01 06:00:00.000,Fixture PI,,Synthetic fixture 900002,true,true,false,2
+900003,SYNTHETIC FIXTURE: closed seabird study,CUSTOM,,,Fulmarus glacialis,,,Fixture PI,,,false,false,false,
+900004,SYNTHETIC FIXTURE: downloadable study outside the pilot box,CC_0,-3.0,-58.0,Pandion haliaetus,2019-01-01 00:00:00.000,2019-01-02 00:00:00.000,Fixture PI,,Synthetic fixture 900004,true,true,false,3

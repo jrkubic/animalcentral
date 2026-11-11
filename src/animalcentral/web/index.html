@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>animalcentral</title>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <aside id="panel">
+    <h1>animalcentral</h1>
+    <p class="sub">What is tracked here, across Movebank, ATN and OTN.</p>
+    <label>Species <select id="species"><option value="">All species</option></select></label>
+    <fieldset>
+      <legend>Sources</legend>
+      <label><input type="checkbox" name="source" value="movebank" checked> <span class="sw movebank"></span>Movebank</label>
+      <label><input type="checkbox" name="source" value="atn" checked> <span class="sw atn"></span>ATN</label>
+      <label><input type="checkbox" name="source" value="obis_otn" checked> <span class="sw obis_otn"></span>OTN (via OBIS)</label>
+    </fieldset>
+    <label>Studies
+      <select id="access">
+        <option value="">All studies</option>
+        <option value="public_download">Data downloadable</option>
+        <option value="metadata_only">Metadata only</option>
+      </select>
+    </label>
+    <div class="row">
+      <label>From year <input id="start" type="number" min="1980" max="2030" placeholder="any"></label>
+      <label>To year <input id="end" type="number" min="1980" max="2030" placeholder="any"></label>
+    </div>
+    <a id="export" class="button" href="#">Download CSV for this view</a>
+    <p class="legend">Solid outlines: data you can download. Dashed: metadata only (contact the owner).
+      Lines: tracks (light-level geolocator fixes, accurate only to ~150 km, are in the CSV but not drawn). Dots: acoustic receivers that detected animals.
+      Studies whose license restricts redistribution are left out of the CSV.</p>
+  </aside>
+  <div id="map"></div>
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+event_id,timestamp,location_long,location_lat,individual_local_identifier,tag_local_identifier,individual_taxon_canonical_name,sensor_type_id,argos_lc
+9000011,2019-05-01 12:00:00.000,-75.1,39.2,osprey-1,tag-9,Pandion haliaetus,653,
+9000012,2019-05-01 18:00:00.000,-75.6,38.4,osprey-1,tag-9,Pandion haliaetus,653,
+9000013,2019-05-02 06:00:00.000,-75.3,39.0,osprey-1,tag-9,Pandion haliaetus,653,
+9000014,2019-05-09 13:00:00.000,-58.0,-3.1,osprey-1,tag-9,Pandion haliaetus,653,
