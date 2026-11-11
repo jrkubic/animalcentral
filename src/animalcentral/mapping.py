@@ -38,6 +38,17 @@ where agg.study_uid = s.uid and s.source = %(source)s
        or s.time_end is distinct from greatest(s.time_end, agg.t1)
        or (s.footprint is null and agg.extent is not null))
 """
+# Many Movebank studies name the species only at study level, so ~17% of live fixes had no per-event species and
+# never matched the species filter. When the study lists exactly one taxon, unnamed events and individuals take it.
+# Named rows are never overwritten, and studies with several taxa stay unnamed (ambiguous).
+FILL_SPECIES_SQL = (
+    """update canonical.event e set scientific_name = s.taxa[1] from canonical.study s
+       where e.study_uid = s.uid and e.source = %(source)s and s.source = %(source)s
+         and e.scientific_name is null and cardinality(s.taxa) = 1""",
+    """update canonical.individual i set scientific_name = s.taxa[1] from canonical.study s
+       where i.study_uid = s.uid and s.source = %(source)s
+         and i.scientific_name is null and cardinality(s.taxa) = 1""",
+)
 EXISTING_STUDIES_SQL = "select uid from canonical.study where source = %s and uid = any(%s)"
 DELETE_STUDIES_SQL = "delete from canonical.study where source = %s and uid = any(%s)"  # cascades to its events
 CATALOG_KINDS = {"study", "dataset"}  # kinds that map to canonical.study; every other kind maps to events
@@ -109,6 +120,8 @@ def map_source(conn: psycopg.Connection, source: str, batch_size: int = 5000) ->
             ok += len(rows) - len(errors)
             failed += len(errors)
             conn.commit()
+    for sql in FILL_SPECIES_SQL:
+        conn.execute(sql, {"source": source})
     conn.execute(FINALIZE_SQL, {"source": source})
     conn.commit()
     return ok, failed

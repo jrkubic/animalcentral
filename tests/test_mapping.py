@@ -198,3 +198,33 @@ def test_otn_study_taxa_are_filled_from_occurrences_and_listed_by_the_species_ap
     assert db.execute("select taxa from canonical.study").fetchone()["taxa"] == ["Carcharodon carcharias"]
     species = db.execute("select distinct t as name from canonical.study, unnest(taxa) as t").fetchall()
     assert [r["name"] for r in species] == ["Carcharodon carcharias"]
+
+
+MB_STUDY = {"id": "77", "name": "Cats", "license_type": "CC_0", "main_location_lat": "36.0",
+            "main_location_long": "-78.9", "taxon_ids": "Felis catus", "i_have_download_access": "true",
+            "i_can_see_data": "true", "is_test": "false"}
+MB_EVENT = {"event_id": "1", "timestamp": "2014-06-29 00:05:35.000", "location_lat": "36.01",
+            "location_long": "-78.90", "individual_local_identifier": "Anubis", "tag_local_identifier": "t1",
+            "individual_taxon_canonical_name": "", "sensor_type_id": "653", "argos_lc": "",
+            "study_id": "77", "license": "CC_0"}
+
+
+def test_unnamed_events_take_the_species_of_a_single_taxon_study(db):
+    # Found in the first live run: 17% of Movebank fixes carry no per-event species, so the species filter
+    # never matched them. A study that lists exactly one taxon names its unnamed events and individuals.
+    put_records(db, "movebank", "study", [("77", MB_STUDY), ("78", {**MB_STUDY, "id": "78",
+                "taxon_ids": "Lynx rufus,Pekania pennanti"})], None)
+    put_records(db, "movebank", "event", [
+        ("1", MB_EVENT),
+        ("2", {**MB_EVENT, "event_id": "2", "timestamp": "2014-06-29 01:00:00.000",
+               "individual_taxon_canonical_name": "Felis silvestris"}),
+        ("3", {**MB_EVENT, "event_id": "3", "study_id": "78", "individual_local_identifier": "Bob"}),
+    ], None)
+    db.commit()
+    map_source(db, "movebank")
+    names = {r["source_record_id"]: r["scientific_name"]
+             for r in db.execute("select source_record_id, scientific_name from canonical.event")}
+    assert names == {"1": "Felis catus", "2": "Felis silvestris", "3": None}  # never overwrites; ambiguous stays null
+    ind = {r["source_individual_id"]: r["scientific_name"]
+           for r in db.execute("select source_individual_id, scientific_name from canonical.individual")}
+    assert ind["Bob"] is None and ind["Anubis"] is not None
