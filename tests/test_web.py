@@ -96,8 +96,8 @@ def tile_data(db):
     # A footprint, a track and a receiver, all around -75, 35.
     write(db, Mapped(study=[study("s1", "atn")]))
     m, dep = track()
-    # The track zig-zags ~1.8 px at zoom 5 (~540 m in web mercator) every step: snapping to the tile grid alone
-    # keeps every zig-zag; the pre-simplified copy drops them.
+    # The track zig-zags ~1.8 tile units at zoom 5 (~490 m in web mercator) every step: snapping to the tile grid
+    # alone keeps every zig-zag; the pre-simplified copy (tolerance ~1.2 km at z5) drops them.
     m.event += [event(f"e{i:02d}", dep, -75.0 + i * 0.02, 35.0 + (i % 2) * 0.004, minutes=60 * i) for i in range(60)]
     m.event += [event("rx", dep, -75.5, 35.5, sensor="acoustic", lc="receiver")]
     write(db, m)
@@ -134,27 +134,47 @@ def test_footprints_reaching_the_poles_do_not_break_tiles(db):
     assert mvt_has(tile, "study_footprints", {"uid"})
 
 
+def track_tile(db, z, x, y, geom):
+    """A tracks tile built straight from tiles.tracks with the given geometry expression (web mercator)."""
+    return bytes(db.execute(
+        "select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), '') as t from (select uid, study_uid, source, "
+        f"scientific_name, sensor_type, t_start, t_end, n_points, ST_AsMVTGeom({geom}, ST_TileEnvelope(%s, %s, %s), "
+        "4096, 64, true) as geom from tiles.tracks) t where t.geom is not null", (z, x, y)).fetchone()["t"])
+
+
 @pytest.mark.db
 def test_track_tiles_are_simplified_at_low_zoom(tile_data, db):
-    low = tile_data("tracks", 5, 9, 12)
-    unsimplified = db.execute(
-        "select length(ST_AsMVT(t, 'tracks', 4096, 'geom')) as n from (select uid, study_uid, source, "
-        "scientific_name, sensor_type, t_start, t_end, n_points, ST_AsMVTGeom(ST_Transform(geom, 3857), "
-        "ST_TileEnvelope(5, 9, 12), 4096, 64, true) as geom from tiles.tracks) t").fetchone()["n"]
-    assert len(low) < unsimplified
-    # every band draws: z0-2, z3-4, z5-6 (above), z7-8 copies, then full detail cut to the tile
-    for z, x, y in [(2, 1, 1), (4, 4, 6), (8, 74, 101), (12, 1194, 1622)]:
-        assert mvt_has(tile_data("tracks", z, x, y), "tracks", {"uid"}), z
+    assert len(tile_data("tracks", 5, 9, 12)) < len(track_tile(db, 5, 9, 12, "geom"))
 
 
 @pytest.mark.db
-def test_high_zoom_track_tiles_match_the_whole_track(tile_data, db):
-    # Above z8 the track is cut to the tile before it is transformed; that must not change what is drawn.
-    whole = bytes(db.execute(
-        "select ST_AsMVT(t, 'tracks', 4096, 'geom') as t from (select uid, study_uid, source, scientific_name, "
-        "sensor_type, t_start, t_end, n_points, ST_AsMVTGeom(tiles.to_mercator(geom), ST_TileEnvelope(12, 1194, 1622), "
-        "4096, 64, true) as geom from tiles.tracks) t where t.geom is not null").fetchone()["t"])
-    assert whole and tile_data("tracks", 12, 1194, 1622) == whole
+def test_each_zoom_band_draws_its_own_copy(tile_data, db):
+    for z, x, y, column in [(2, 1, 1, "geom_z2"), (3, 2, 3, "geom_z4"), (4, 4, 6, "geom_z4"), (5, 9, 12, "geom_z6"),
+                            (6, 18, 25, "geom_z6"), (8, 74, 101, "geom_z8"), (9, 149, 202, "geom"),
+                            (12, 1194, 1622, "geom")]:
+        expected = track_tile(db, z, x, y, column)
+        assert mvt_has(expected, "tracks", {"uid"}) and tile_data("tracks", z, x, y) == expected, (z, column)
+
+
+@pytest.mark.db
+def test_long_diagonal_tracks_follow_the_mercator_line(db):
+    # Argos fixes can be a degree apart. Each segment must be drawn as the straight line between its two fixes in
+    # web mercator, the projection the map shows; cutting tracks in lon/lat bent such segments by up to ~20 px.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.event += [event(f"d{i}", dep, -75.0 + i, 60.0 + i * 0.5, minutes=60 * 24 * i) for i in range(4)]
+    write(db, m)
+    db.commit()
+    run_qc(db)
+    z = 12
+    line = "ST_Transform(ST_MakeLine(e.geom order by e.ts), 3857)"
+    mx, my = db.execute(f"select ST_X(p) x, ST_Y(p) y from (select ST_LineInterpolatePoint({line}, 0.1) p "
+                        "from canonical.event e) q").fetchone().values()
+    half = 20037508.342789244
+    x, y = int((mx + half) / (2 * half) * 2 ** z), int((half - my) / (2 * half) * 2 ** z)
+    expected = track_tile(db, z, x, y, f"(select {line} from canonical.event e)")
+    tile = bytes(db.execute("select tiles.tracks_mvt(%s, %s, %s) as t", (z, x, y)).fetchone()["t"])
+    assert mvt_has(expected, "tracks", {"uid"}) and tile == expected
 
 
 @pytest.mark.db

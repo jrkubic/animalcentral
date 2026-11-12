@@ -182,7 +182,7 @@ Movebank now holds **16,680,585 fixes from 63 studies** (was 3.56M from 55). QC 
 (Delmarva 494k, Egrets & Herons 94k), 422k from studies listing none.
 
 **Tiles at this size:** z4 tracks tiles were ~2.4 MB and z10–12 took 0.7–1 s. One-pixel simplification per zoom band
-and cutting tracks to the tile above z8 brought them to ~0.8 MB and ~0.1 s. A browser timing note: waiting for
+and storing tracks in web mercator (no transform per request) brought them to ~0.8 MB and ~0.15-0.2 s. A browser timing note: waiting for
 `map.loaded() && map.areTilesLoaded()` with Playwright's `wait_for_function` reported ~11 s per move; the map's own
 `idle` event fires within 1 s. Use `idle`.
 

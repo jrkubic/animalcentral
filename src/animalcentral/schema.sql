@@ -146,11 +146,13 @@ where footprint is not null;
 -- The tile matviews are derived data, so init-db rebuilds them; a changed definition then always takes effect.
 drop materialized view if exists tiles.tracks;
 create materialized view tiles.tracks as
--- geom_z2 .. geom_z8 are web-mercator copies for the zoom bands z0-2, z3-4, z5-6 and z7-8, each simplified by
--- one screen pixel at the band's top zoom (tiles.pixel), so the tile function (tiles.tracks_mvt) does not
--- re-simplify millions of vertices per request. At 16M fixes this took the opening z4 tiles from ~2.4 MB to
--- ~0.5 MB. A track shorter than a pixel collapses; ST_AsMVTGeom then drops it at those zooms.
-select l.uid, l.study_uid, l.source, l.scientific_name, l.sensor_type, l.t_start, l.t_end, l.n_points, l.geom,
+-- Only the tile function reads this view, so every geometry is stored in web mercator (EPSG:3857): tiles are
+-- cut and drawn in the projection they are shown in, with no transform per request. geom is the full track;
+-- geom_z2 .. geom_z8 are copies for the zoom bands z0-2, z3-4, z5-6 and z7-8, each simplified by one screen
+-- pixel at the band's top zoom (tiles.pixel). At 16.7M fixes this took the opening z4 tiles from ~2.4 MB to
+-- ~0.8 MB. ST_AsMVTGeom drops a track once it snaps to zero length at a zoom.
+select l.uid, l.study_uid, l.source, l.scientific_name, l.sensor_type, l.t_start, l.t_end, l.n_points,
+       l.g3857 as geom,
        ST_Simplify(l.g3857, tiles.pixel(2), true) as geom_z2,
        ST_Simplify(l.g3857, tiles.pixel(4), true) as geom_z4,
        ST_Simplify(l.g3857, tiles.pixel(6), true) as geom_z6,
@@ -217,19 +219,17 @@ returns bytea language sql stable parallel safe as $fn$
   ) t where t.geom is not null
 $fn$;
 
--- Up to z8 tiles use the pre-simplified copy for their band. Above that, a track is cut to the (widened) tile
--- before it is transformed: tracks run to 480k vertices and a tile overlaps ~350 of them by bounding box, so
--- transforming whole tracks took ~650 ms a tile against ~80 ms.
+-- Up to z8 tiles use the pre-simplified copy for their band; above that, the full track. tiles.tracks is in web
+-- mercator, so the widened tile needs no transform (and cannot wrap at the antimeridian).
 create or replace function tiles.tracks_mvt(z integer, x integer, y integer)
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), ''::bytea) from (
     select tr.uid, tr.study_uid, tr.source, tr.scientific_name, tr.sensor_type, tr.t_start, tr.t_end, tr.n_points,
            ST_AsMVTGeom(case when z <= 2 then tr.geom_z2 when z <= 4 then tr.geom_z4
-                             when z <= 6 then tr.geom_z6 when z <= 8 then tr.geom_z8
-                             else ST_Transform(ST_ClipByBox2D(tr.geom, tiles.tile_bbox(z, x, y)::box2d), 3857) end,
+                             when z <= 6 then tr.geom_z6 when z <= 8 then tr.geom_z8 else tr.geom end,
                         ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.tracks tr
-    where tr.geom && tiles.tile_bbox(z, x, y)
+    where tr.geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
   ) t where t.geom is not null
 $fn$;
 
