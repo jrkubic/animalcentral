@@ -133,13 +133,14 @@ where footprint is not null;
 -- The tile matviews are derived data, so init-db rebuilds them; a changed definition then always takes effect.
 drop materialized view if exists tiles.tracks;
 create materialized view tiles.tracks as
--- geom_lo / geom_mid are web-mercator copies simplified by ~2 px at zoom 5 / zoom 8, so the tile function
--- (tiles.tracks_mvt) does not re-simplify millions of vertices per request. preserve_collapsed keeps short
--- tracks as a dot.
-select l.*,
-       ST_Simplify(ST_Transform(l.geom, 3857), 2 * 40075016.68557849 / (4096 * 2 ^ 5), true) as geom_lo,
-       ST_Simplify(ST_Transform(l.geom, 3857), 2 * 40075016.68557849 / (4096 * 2 ^ 8), true) as geom_mid
+-- geom_lo / geom_mid are web-mercator copies simplified by 2 tile units (4096 per tile) at zoom 5 / zoom 8,
+-- so the tile function (tiles.tracks_mvt) does not re-simplify millions of vertices per request.
+-- A track shorter than that collapses; ST_AsMVTGeom then drops it at those zooms (it is sub-pixel there).
+select l.uid, l.study_uid, l.source, l.scientific_name, l.sensor_type, l.t_start, l.t_end, l.n_points, l.geom,
+       ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 5), true) as geom_lo,
+       ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 8), true) as geom_mid
 from (
+  select t.*, ST_Transform(t.geom, 3857) as g3857 from (
   select e.deployment_uid as uid,
          min(e.study_uid) as study_uid,
          min(e.source) as source,
@@ -156,6 +157,7 @@ from (
     and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])
   group by e.deployment_uid
   having count(*) > 1
+  ) t
 ) l;
 
 drop materialized view if exists tiles.receiver_detections;
@@ -179,9 +181,28 @@ create index if not exists tracks_geom_idx on tiles.tracks using gist (geom);
 create unique index if not exists receiver_detections_uid_idx on tiles.receiver_detections (uid);
 create index if not exists receiver_detections_geom_idx on tiles.receiver_detections using gist (geom);
 
--- Tracks are served by this function rather than straight from the view, so low zooms use the pre-simplified
--- copies (geom_lo up to z5, geom_mid up to z8). The simplification is invisible and halves tile weight at
--- regional zoom.
+-- Martin serves every layer through these functions rather than its own table queries. Its table queries (and a
+-- naive version of these) widen the tile by a margin and transform it to lon/lat; past the +/-180 edge the
+-- corners wrap, so tiles touching the antimeridian (all of zoom 1) searched the wrong half of the world and
+-- came back empty. tiles.tile_bbox clips the widened tile to the world first.
+create or replace function tiles.tile_bbox(z integer, x integer, y integer)
+returns geometry language sql immutable parallel safe as $fn$
+  select ST_Transform(ST_ClipByBox2D(ST_TileEnvelope(z, x, y, margin => 64.0 / 4096),
+                                     ST_TileEnvelope(0, 0, 0)::box2d), 4326)
+$fn$;
+
+create or replace function tiles.study_footprints_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  select coalesce(ST_AsMVT(t, 'study_footprints', 4096, 'geom'), ''::bytea) from (
+    select f.uid, f.source, f.title, f.access, f.taxa, f.t_start, f.t_end,
+           ST_AsMVTGeom(ST_Transform(f.geom, 3857), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from tiles.study_footprints f
+    where f.geom && tiles.tile_bbox(z, x, y)
+  ) t where t.geom is not null
+$fn$;
+
+-- Low zooms use the pre-simplified copies (geom_lo up to z5, geom_mid up to z8): invisible, and it halves tile
+-- weight at regional zoom.
 create or replace function tiles.tracks_mvt(z integer, x integer, y integer)
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), ''::bytea) from (
@@ -190,6 +211,16 @@ returns bytea language sql stable parallel safe as $fn$
                              else ST_Transform(tr.geom, 3857) end,
                         ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.tracks tr
-    where tr.geom && ST_Transform(ST_TileEnvelope(z, x, y, margin => 64.0 / 4096), 4326)
+    where tr.geom && tiles.tile_bbox(z, x, y)
+  ) t where t.geom is not null
+$fn$;
+
+create or replace function tiles.receiver_detections_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  select coalesce(ST_AsMVT(t, 'receiver_detections', 4096, 'geom'), ''::bytea) from (
+    select d.uid, d.study_uid, d.source, d.scientific_name, d.n_detections, d.n_individuals, d.t_start, d.t_end,
+           ST_AsMVTGeom(ST_Transform(d.geom, 3857), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from tiles.receiver_detections d
+    where d.geom && tiles.tile_bbox(z, x, y)
   ) t where t.geom is not null
 $fn$;

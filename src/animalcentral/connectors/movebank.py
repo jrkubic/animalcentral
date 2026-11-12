@@ -10,6 +10,7 @@ import csv
 import hashlib
 import io
 import logging
+from datetime import date, timedelta
 from itertools import islice
 from typing import Callable, Iterable, Iterator, NamedTuple
 
@@ -22,6 +23,7 @@ from animalcentral.raw import put_records
 log = logging.getLogger(__name__)
 SOURCE = "movebank"
 CHUNK = 10_000
+MAX_FAILED_MONTHS = 3
 STUDY_ATTRS = [
     "id", "name", "license_type", "main_location_lat", "main_location_long", "taxon_ids",
     "timestamp_first_deployed_location", "timestamp_last_deployed_location", "principal_investigator_name",
@@ -79,20 +81,38 @@ class Window(NamedTuple):
     label: str  # "YYYY-MM"
     start: str
     end: str
-    closed: bool  # before the study's last month, so it will not gain fixes (barring backfills)
+    closed: bool  # ended well before the study's last fix, so it is not expected to gain fixes
 
 
-def month_windows(first: str, last: str) -> list[Window]:
-    """Calendar months from the month of `first` to the month of `last` (catalog timestamps, 'YYYY-MM-DD ...')."""
+EARLIEST = date(1978, 1, 1)  # Argos began in 1978; earlier first timestamps are tag defaults, not data
+SETTLE = timedelta(days=30)  # tags upload in batches: a month counts as closed this long after the last fix
+
+
+def _day(ts: str) -> date | None:
     try:
-        y, m, y1, m1 = int(first[:4]), int(first[5:7]), int(last[:4]), int(last[5:7])
+        return date(int(ts[:4]), int(ts[5:7]), int(ts[8:10]))
     except (TypeError, ValueError):
+        return None
+
+
+def month_windows(first: str, last: str, today: date | None = None) -> list[Window]:
+    """Calendar months from the month of `first` to the month of `last` (catalog timestamps, 'YYYY-MM-DD ...').
+
+    Months only cover the study's deployed fixes: events outside that range are not fetched. Junk dates are
+    reined in: nothing before 1978, nothing after today. A month is closed once it ended SETTLE before the last
+    fix (or today, if the last fix claims to be in the future), so late batch uploads are still picked up.
+    """
+    start, end = _day(first), _day(last)
+    if start is None or end is None:
         return []
-    out = []
-    while (y, m) <= (y1, m1):
+    today = today or date.today()
+    start, end = max(start, EARLIEST), min(end, today)
+    settled = end - SETTLE
+    y, m, out = start.year, start.month, []
+    while (y, m) <= (end.year, end.month):
         days = calendar.monthrange(y, m)[1]
         out.append(Window(f"{y:04d}-{m:02d}", f"{y:04d}{m:02d}01000000000", f"{y:04d}{m:02d}{days:02d}235959999",
-                          (y, m) < (y1, m1)))
+                          date(y, m, days) < settled))
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
     return out
 
@@ -113,14 +133,15 @@ def fetch_events(http: Http, study_id: str, *, accept_license: bool, on_accept: 
         if not accept_license:
             raise LicenseNotAccepted(study_id)
         md5 = hashlib.md5(resp.content).hexdigest()  # over the bytes Movebank sent, not decoded text
-        terms = text
+        # Recorded before sending: once the md5 reaches Movebank the acceptance may be on the account even if
+        # the response is lost or odd, and every acceptance must be in ops.accepted_license.
+        on_accept(md5, text)
         resp = http.get(MOVEBANK_API, params={**params, "license-md5": md5})
         text, kind = resp.text, _classify(resp.text)
         if kind == "license":
             raise _unexpected(study_id, text, "license page again after accepting")
         if kind == "other":
             raise _unexpected(study_id, text, "unexpected response after accepting the license")
-        on_accept(md5, terms)  # only now is the acceptance known to have worked
     elif kind == "other":
         raise _unexpected(study_id, text, "unexpected response")
     if kind == "blank":
@@ -159,8 +180,9 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
 
     Studies are selected by their main location only: a study whose main location is outside the box
     is never fetched, even if some of its fixes fall inside. Studies with more than `window_over`
-    deployed locations are fetched one calendar month at a time; finished months are remembered, so a
-    rerun only fetches the open last month and newer ones. Studies over `max_locations` are skipped.
+    deployed locations are fetched one calendar month at a time (see month_windows); closed months are
+    remembered, so a rerun only fetches recent and new ones. A study stops after MAX_FAILED_MONTHS failed
+    months in a row, or at once on 401/403. Studies over `max_locations` are skipped.
     """
     studies = [r["payload"] for r in conn.execute(
         "select payload from raw.record where source = %s and kind = 'study' order by source_key", (SOURCE,))]
@@ -190,8 +212,10 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             conn.commit()  # Movebank has recorded the acceptance; a later rollback must not forget it
             accepted[sid] = md5
 
-        complete = True
-        for w in windows:
+        # A last fix in the future is a tag default: never let it mark the study as fully fetched.
+        complete = _day(marker) is None or _day(marker) <= date.today()
+        failed_in_a_row = 0
+        for i, w in enumerate(windows):
             done_key = f"events:{sid}:{w.label}" if w else None
             if done_key and get_cursor(conn, SOURCE, done_key) == "done":
                 continue
@@ -209,7 +233,12 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
                 skips.add("unexpected_response" if isinstance(exc, MovebankUnexpectedResponse) else "http_error",
                           f"{where}: {exc}")
                 complete = False
+                failed_in_a_row += 1
+                if getattr(exc, "status", None) in (401, 403) or failed_in_a_row >= MAX_FAILED_MONTHS:
+                    log.warning("movebank study %s: giving up for this run", sid)
+                    break
                 continue
+            failed_in_a_row = 0
             clipped = clip_rows(rows, bbox)
             kept = clipped if limit is None else islice(clipped, max(0, limit - total))
             ctx = {"study_id": sid, "license": s.get("license_type") or ""}
@@ -226,6 +255,8 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
             if w:
                 log.info("movebank study %s: %d fixes in the box", where, got)
             if limit is not None and total >= limit:
+                if i < len(windows) - 1:
+                    complete = False  # later months were never fetched
                 break
         if marker and complete:  # only a complete fetch advances the cursor
             set_cursor(conn, SOURCE, f"events:{sid}", marker)

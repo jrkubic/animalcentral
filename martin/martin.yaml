@@ -5,25 +5,16 @@ cache_size_mb: 0
 postgres:
   connection_string: "postgresql://animalcentral:animalcentral@db:5432/animalcentral"
   auto_publish: false
-  tables:
+  # Every layer comes from a function in schema.sql (tiles.*_mvt): Martin's own table queries wrap tile corners
+  # at the antimeridian and return empty tiles there, and tracks need per-zoom simplification. Each function's
+  # tile layer has the same name as the source.
+  functions:
     study_footprints:
       schema: tiles
-      table: study_footprints
-      srid: 4326
-      geometry_column: geom
-      geometry_type: GEOMETRY
-      properties: { uid: text, source: text, title: text, access: text, taxa: text, t_start: int8, t_end: int8 }
-    receiver_detections:
-      schema: tiles
-      table: receiver_detections
-      srid: 4326
-      geometry_column: geom
-      geometry_type: POINT
-      properties: { uid: text, study_uid: text, source: text, scientific_name: text, n_detections: int4, n_individuals: int4, t_start: int8, t_end: int8 }
-  # Tracks come from a function that simplifies lines per zoom (see tiles.tracks_mvt in schema.sql).
-  # Its tile layer is named "tracks" and carries uid, study_uid, source, scientific_name, sensor_type,
-  # t_start, t_end and n_points.
-  functions:
+      function: study_footprints_mvt
     tracks:
       schema: tiles
       function: tracks_mvt
+    receiver_detections:
+      schema: tiles
+      function: receiver_detections_mvt

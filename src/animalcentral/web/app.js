@@ -100,8 +100,12 @@ const HIT = 5; // px of click tolerance either side; thin lines and dots are har
 
 // Tracks and receivers under the click, plus every footprint there. Footprints are always returned, so a study
 // hidden under someone else's dense tracks can still be reached from the popup's "Also here" list.
+function hitBox(point) {
+  return [[point.x - HIT, point.y - HIT], [point.x + HIT, point.y + HIT]];
+}
+
 function hits(point) {
-  const box = [[point.x - HIT, point.y - HIT], [point.x + HIT, point.y + HIT]];
+  const box = hitBox(point);
   const query = (layers) => map.queryRenderedFeatures(box, { layers });
   const seen = new Map(); // a footprint can come back once per layer and per tile; keep one per study uid
   for (const f of query(STUDY_LAYERS)) if (!seen.has(f.properties.uid)) seen.set(f.properties.uid, f.properties);
@@ -147,11 +151,12 @@ let popup = null;
 let latest = 0; // bumped on every render, so only the newest request may fill the popup
 
 // Fill a popup with one study. Other studies under the click become links that swap into the same popup,
-// and the study being replaced becomes a link in turn.
-async function render(p, uid, note, others) {
+// and the study being replaced becomes a link in turn. The note (the clicked track or receiver) belongs to
+// noteUid's study and is shown only while that study is in the popup.
+async function render(p, uid, note, others, noteUid = uid) {
   const ticket = ++latest;
   try {
-    const html = await studyHtml(uid, note, others);
+    const html = await studyHtml(uid, uid === noteUid ? note : "", others);
     // A newer click or "Also here" link started another fetch while this one ran; let that one win.
     if (popup !== p || ticket !== latest) return;
     p.setHTML(html);
@@ -159,7 +164,7 @@ async function render(p, uid, note, others) {
     p.getElement().querySelectorAll("a[data-uid]").forEach((a) => a.addEventListener("click", (ev) => {
       ev.preventDefault();
       const next = a.dataset.uid;
-      render(p, next, note, others.filter((o) => o.uid !== next).concat([{ uid, title }]));
+      render(p, next, note, others.filter((o) => o.uid !== next).concat([{ uid, title }]), noteUid);
     }));
   } catch (err) {
     if (popup === p && ticket === latest) p.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
@@ -185,8 +190,10 @@ map.on("click", (e) => {
 });
 map.on("mousemove", (e) => {
   if (!map.getLayer("detections")) return;
-  const { features, studies } = hits(e.point);
-  map.getCanvas().style.cursor = features.length || studies.length ? "pointer" : "";
+  // Cheaper than hits(): stop at the first layer group that has something under the cursor.
+  const box = hitBox(e.point);
+  const any = (layers) => map.queryRenderedFeatures(box, { layers }).length > 0;
+  map.getCanvas().style.cursor = any(FEATURE_LAYERS) || any(STUDY_LAYERS) ? "pointer" : "";
 });
 
 map.on("load", async () => {
