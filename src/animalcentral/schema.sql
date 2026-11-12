@@ -121,6 +121,13 @@ create index if not exists event_study_idx on canonical.event (study_uid, deploy
 create index if not exists study_footprint_idx on canonical.study using gist (footprint);
 
 -- tiles: what Martin serves ---------------------------------------------------
+-- Web mercator ends at +/-85.06 degrees and ST_Transform fails on a vertex at +/-90, which would break a whole
+-- tile (or the tracks refresh). Every geometry is clipped to the mercator world before it is transformed.
+create or replace function tiles.to_mercator(g geometry)
+returns geometry language sql immutable parallel safe as $fn$
+  select ST_Transform(ST_ClipByBox2D(g, ST_MakeEnvelope(-180, -85.0511, 180, 85.0511)::box2d), 3857)
+$fn$;
+
 create or replace view tiles.study_footprints as
 select uid, source, title, access,
        array_to_string(taxa, '|') as taxa,
@@ -140,7 +147,7 @@ select l.uid, l.study_uid, l.source, l.scientific_name, l.sensor_type, l.t_start
        ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 5), true) as geom_lo,
        ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 8), true) as geom_mid
 from (
-  select t.*, ST_Transform(t.geom, 3857) as g3857 from (
+  select t.*, tiles.to_mercator(t.geom) as g3857 from (
   select e.deployment_uid as uid,
          min(e.study_uid) as study_uid,
          min(e.source) as source,
@@ -195,7 +202,7 @@ create or replace function tiles.study_footprints_mvt(z integer, x integer, y in
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'study_footprints', 4096, 'geom'), ''::bytea) from (
     select f.uid, f.source, f.title, f.access, f.taxa, f.t_start, f.t_end,
-           ST_AsMVTGeom(ST_Transform(f.geom, 3857), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+           ST_AsMVTGeom(tiles.to_mercator(f.geom), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.study_footprints f
     where f.geom && tiles.tile_bbox(z, x, y)
   ) t where t.geom is not null
@@ -208,7 +215,7 @@ returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), ''::bytea) from (
     select tr.uid, tr.study_uid, tr.source, tr.scientific_name, tr.sensor_type, tr.t_start, tr.t_end, tr.n_points,
            ST_AsMVTGeom(case when z <= 5 then tr.geom_lo when z <= 8 then tr.geom_mid
-                             else ST_Transform(tr.geom, 3857) end,
+                             else tiles.to_mercator(tr.geom) end,
                         ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.tracks tr
     where tr.geom && tiles.tile_bbox(z, x, y)
@@ -219,7 +226,7 @@ create or replace function tiles.receiver_detections_mvt(z integer, x integer, y
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'receiver_detections', 4096, 'geom'), ''::bytea) from (
     select d.uid, d.study_uid, d.source, d.scientific_name, d.n_detections, d.n_individuals, d.t_start, d.t_end,
-           ST_AsMVTGeom(ST_Transform(d.geom, 3857), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+           ST_AsMVTGeom(tiles.to_mercator(d.geom), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.receiver_detections d
     where d.geom && tiles.tile_bbox(z, x, y)
   ) t where t.geom is not null

@@ -209,7 +209,7 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
                 "insert into ops.accepted_license (source, study_id, md5, terms) values (%s, %s, %s, %s) "
                 "on conflict (source, study_id) do update set md5 = excluded.md5, terms = excluded.terms, "
                 "accepted_at = now()", (SOURCE, sid, md5, terms))
-            conn.commit()  # Movebank has recorded the acceptance; a later rollback must not forget it
+            conn.commit()  # about to send the md5 to Movebank; a later rollback must not forget it
             accepted[sid] = md5
 
         # A last fix in the future is a tag default: never let it mark the study as fully fetched.

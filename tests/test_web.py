@@ -126,6 +126,15 @@ def test_tiles_touching_the_antimeridian_are_not_empty(tile_data):
 
 
 @pytest.mark.db
+def test_footprints_reaching_the_poles_do_not_break_tiles(db):
+    # ST_Transform to web mercator fails on a vertex at +/-90; such a footprint used to error every tile it touched.
+    write(db, Mapped(study=[study("pole", "atn", footprint="POLYGON((-80 30,-70 30,-70 90,-80 90,-80 30))")]))
+    db.commit()
+    tile = bytes(db.execute("select tiles.study_footprints_mvt(0, 0, 0) as t").fetchone()["t"])
+    assert mvt_has(tile, "study_footprints", {"uid"})
+
+
+@pytest.mark.db
 def test_track_tiles_are_simplified_at_low_zoom(tile_data, db):
     low = tile_data("tracks", 5, 9, 12)
     unsimplified = db.execute(
