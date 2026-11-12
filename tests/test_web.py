@@ -7,6 +7,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from animalcentral.api import WEB_DIR, app
+from animalcentral.canonical import write
+from animalcentral.mappers.common import Mapped
+from animalcentral.qc import run_qc
+from tests.factories import event, study, track
 
 ROOT = Path(__file__).resolve().parents[1]
 MARTIN_YAML = (ROOT / "martin" / "martin.yaml").read_text()
@@ -54,12 +58,13 @@ def test_script_parses():
 
 
 def test_martin_declares_the_three_sources():
-    assert set(martin_sources()) == {"study_footprints", "tracks", "receiver_detections"}
+    assert martin_source_names() == {"study_footprints", "tracks", "receiver_detections"}
+    assert "  functions:\n    tracks:\n      schema: tiles\n      function: tracks_mvt\n" in MARTIN_YAML
 
 
 def test_script_source_layers_are_the_martin_sources():
     js = (WEB_DIR / "app.js").read_text()
-    assert set(re.findall(r'"source-layer": "(\w+)"', js)) == set(martin_sources())
+    assert set(re.findall(r'"source-layer": "(\w+)"', js)) == martin_source_names()
 
 
 def test_martin_tile_cache_is_off():
@@ -70,8 +75,16 @@ def test_martin_tile_cache_is_off():
 def test_click_targets_have_the_study_uid_property():
     sources = martin_sources()
     assert "uid" in sources["study_footprints"]
-    assert "study_uid" in sources["tracks"] and "study_uid" in sources["receiver_detections"]
+    assert "study_uid" in sources["receiver_detections"] and "study_uid" in TRACK_PROPS
 
+
+def martin_source_names() -> set[str]:
+    """Every source id in martin.yaml: tables and functions."""
+    return set(re.findall(r"^    (\w+):\s*$", MARTIN_YAML, re.M))
+
+
+# What tiles.tracks_mvt puts on each track feature: the click handler needs study_uid, the filters the rest.
+TRACK_PROPS = {"uid", "study_uid", "source", "scientific_name", "sensor_type", "t_start", "t_end", "n_points"}
 
 PG_TYPES = {"text": "text", "int8": "bigint", "int4": "integer"}
 
@@ -89,5 +102,31 @@ def test_tile_properties_match_the_views_and_cover_the_filters(db):
             assert cols.get(prop) == PG_TYPES[martin_type], (name, prop, cols.get(prop))
     # The page filters on these properties client-side.
     assert {"source", "access", "taxa", "t_start", "t_end"} <= set(martin_sources()["study_footprints"])
-    for name in ("tracks", "receiver_detections"):
-        assert {"source", "scientific_name", "t_start", "t_end"} <= set(martin_sources()[name])
+    for props in (TRACK_PROPS, set(martin_sources()["receiver_detections"])):
+        assert {"source", "scientific_name", "t_start", "t_end"} <= props
+
+
+@pytest.mark.db
+def test_track_tiles_carry_the_properties_and_are_simplified_at_low_zoom(db):
+    # A track that zig-zags ~1.8 px at zoom 5 (~540 m in web mercator) every step: snapping alone keeps every zig-zag,
+    # the pre-simplified copy drops them.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.event += [event(f"e{i:02d}", dep, -75.0 + i * 0.02, 35.0 + (i % 2) * 0.004, minutes=60 * i) for i in range(60)]
+    write(db, m)
+    db.commit()
+    run_qc(db)  # refreshes the tile views
+
+    def tile(z, x, y):
+        return bytes(db.execute("select tiles.tracks_mvt(%s, %s, %s) as t", (z, x, y)).fetchone()["t"])
+
+    low = tile(5, 9, 12)  # the z5 tile holding -75, 35
+    for prop in TRACK_PROPS | {"tracks"}:
+        assert prop.encode() in low, prop
+    assert tile(4, 0, 0) == b""  # nothing there: an empty tile, not null
+    unsimplified = db.execute(
+        "select length(ST_AsMVT(t, 'tracks', 4096, 'geom')) as n from (select uid, study_uid, source, "
+        "scientific_name, sensor_type, t_start, t_end, n_points, ST_AsMVTGeom(ST_Transform(geom, 3857), "
+        "ST_TileEnvelope(5, 9, 12), 4096, 64, true) as geom from tiles.tracks) t").fetchone()["n"]
+    assert len(low) < unsimplified
+    assert tile(12, 1194, 1622) != b""  # full detail at high zoom (the z12 tile holding -75, 35)

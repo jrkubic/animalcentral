@@ -13,13 +13,6 @@ postgres:
       geometry_column: geom
       geometry_type: GEOMETRY
       properties: { uid: text, source: text, title: text, access: text, taxa: text, t_start: int8, t_end: int8 }
-    tracks:
-      schema: tiles
-      table: tracks
-      srid: 4326
-      geometry_column: geom
-      geometry_type: LINESTRING
-      properties: { uid: text, study_uid: text, source: text, scientific_name: text, sensor_type: text, t_start: int8, t_end: int8, n_points: int4 }
     receiver_detections:
       schema: tiles
       table: receiver_detections
@@ -27,3 +20,10 @@ postgres:
       geometry_column: geom
       geometry_type: POINT
       properties: { uid: text, study_uid: text, source: text, scientific_name: text, n_detections: int4, n_individuals: int4, t_start: int8, t_end: int8 }
+  # Tracks come from a function that simplifies lines per zoom (see tiles.tracks_mvt in schema.sql).
+  # Its tile layer is named "tracks" and carries uid, study_uid, source, scientific_name, sensor_type,
+  # t_start, t_end and n_points.
+  functions:
+    tracks:
+      schema: tiles
+      function: tracks_mvt

@@ -72,6 +72,14 @@ const clampLat = (y) => Math.max(-90, Math.min(90, y));
 
 function updateExport() {
   const f = filters();
+  const link = $("export");
+  // Points only exist for downloadable studies, so a metadata-only view has nothing to export.
+  const empty = f.access === "metadata_only" || !f.sources.length;
+  link.classList.toggle("disabled", empty);
+  link.setAttribute("aria-disabled", String(empty));
+  link.textContent = empty ? "No points to download in this view" : "Download CSV for this view";
+  link.title = f.access === "metadata_only" ? "Metadata-only studies have no downloadable points." : "";
+  if (empty) { link.removeAttribute("href"); return; }
   const b = map.getBounds();
   // The API wants -180..180; a box wider than the world is the whole world, and a wrapped box with
   // west > east crosses the antimeridian, which the API supports.
@@ -83,21 +91,21 @@ function updateExport() {
   // Same parsed integers as the map filter; blank or non-numeric input adds no date limit.
   if (Number.isFinite(f.startYear)) params.set("start", `${String(f.startYear).padStart(4, "0")}-01-01`);
   if (Number.isFinite(f.endYear)) params.set("end", `${String(f.endYear).padStart(4, "0")}-12-31`);
-  $("export").href = `/api/export.csv?${params}`;
+  link.href = `/api/export.csv?${params}`;
 }
 
 const STUDY_LAYERS = ["study-fill", "study-outline-download", "study-outline-meta", "study-point"];
 const FEATURE_LAYERS = ["detections", "tracks"]; // drawn above footprints, so they win clicks
 const HIT = 5; // px of click tolerance either side; thin lines and dots are hard to hit exactly
 
+// Tracks and receivers under the click, plus every footprint there. Footprints are always returned, so a study
+// hidden under someone else's dense tracks can still be reached from the popup's "Also here" list.
 function hits(point) {
   const box = [[point.x - HIT, point.y - HIT], [point.x + HIT, point.y + HIT]];
   const query = (layers) => map.queryRenderedFeatures(box, { layers });
-  const features = query(FEATURE_LAYERS);
-  if (features.length) return { features, studies: [] };
   const seen = new Map(); // a footprint can come back once per layer and per tile; keep one per study uid
   for (const f of query(STUDY_LAYERS)) if (!seen.has(f.properties.uid)) seen.set(f.properties.uid, f.properties);
-  return { features: [], studies: [...seen.values()] };
+  return { features: query(FEATURE_LAYERS), studies: [...seen.values()] };
 }
 
 const fmtDate = (t) => (t === null || t === undefined ? "?" : new Date(t * 1000).toISOString().slice(0, 10));
@@ -136,13 +144,16 @@ async function studyHtml(uid, note, others) {
 }
 
 let popup = null;
+let latest = 0; // bumped on every render, so only the newest request may fill the popup
 
 // Fill a popup with one study. Other studies under the click become links that swap into the same popup,
 // and the study being replaced becomes a link in turn.
 async function render(p, uid, note, others) {
+  const ticket = ++latest;
   try {
     const html = await studyHtml(uid, note, others);
-    if (popup !== p) return; // a newer click replaced this popup while the fetch ran
+    // A newer click or "Also here" link started another fetch while this one ran; let that one win.
+    if (popup !== p || ticket !== latest) return;
     p.setHTML(html);
     const title = p.getElement().querySelector("h3").textContent;
     p.getElement().querySelectorAll("a[data-uid]").forEach((a) => a.addEventListener("click", (ev) => {
@@ -151,7 +162,7 @@ async function render(p, uid, note, others) {
       render(p, next, note, others.filter((o) => o.uid !== next).concat([{ uid, title }]));
     }));
   } catch (err) {
-    if (popup === p) p.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
+    if (popup === p && ticket === latest) p.setHTML(`<div class="popup">Could not load study details (${esc(err.message)}).</div>`);
   }
 }
 
@@ -166,7 +177,8 @@ map.on("click", (e) => {
   const { features, studies } = hits(e.point);
   if (features.length) {
     const p = features[0].properties;
-    showStudy(p.study_uid, e.lngLat, featureNote(p));
+    const others = studies.filter((o) => o.uid !== p.study_uid).map((o) => ({ uid: o.uid, title: o.title }));
+    showStudy(p.study_uid, e.lngLat, featureNote(p), others);
   } else if (studies.length) {
     showStudy(studies[0].uid, e.lngLat, "", studies.slice(1).map((o) => ({ uid: o.uid, title: o.title })));
   }
@@ -182,15 +194,19 @@ map.on("load", async () => {
   map.addSource("tracks", { type: "vector", url: `${TILES}/tracks` });
   map.addSource("detections", { type: "vector", url: `${TILES}/receiver_detections` });
   const fp = { source: "studies", "source-layer": "study_footprints" };
-  map.addLayer({ id: "study-fill", type: "fill", ...fp, paint: { "fill-color": COLOR,
-    "fill-opacity": ["case", DOWNLOAD, 0.10, 0.04] } });
+  // The fill is invisible: dozens of overlapping receiver-array boxes stack even a 5% tint into solid colour.
+  // It stays as a layer because it is what makes the inside of a footprint clickable; the outlines carry the look.
+  map.addLayer({ id: "study-fill", type: "fill", ...fp, paint: { "fill-color": COLOR, "fill-opacity": 0 } });
   map.addLayer({ id: "study-outline-download", type: "line", ...fp, paint: { "line-color": COLOR, "line-width": 1.2 } });
   map.addLayer({ id: "study-outline-meta", type: "line", ...fp, paint: { "line-color": COLOR, "line-width": 1, "line-dasharray": [3, 3] } });
   map.addLayer({ id: "study-point", type: "circle", ...fp, paint: { "circle-color": COLOR, "circle-radius": 5,
     "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5,
     "circle-opacity": ["case", DOWNLOAD, 0.9, 0.35] } });
   map.addLayer({ id: "tracks", type: "line", source: "tracks", "source-layer": "tracks",
-    paint: { "line-color": COLOR, "line-width": 1.2, "line-opacity": 0.75 } });
+    // Thin and see-through when zoomed out, where thousands of tracks overlap; full weight from zoom 9.
+    paint: { "line-color": COLOR,
+             "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.4, 6, 0.7, 9, 1.2],
+             "line-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.35, 6, 0.5, 9, 0.75] } });
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });

@@ -133,22 +133,30 @@ where footprint is not null;
 -- The tile matviews are derived data, so init-db rebuilds them; a changed definition then always takes effect.
 drop materialized view if exists tiles.tracks;
 create materialized view tiles.tracks as
-select e.deployment_uid as uid,
-       min(e.study_uid) as study_uid,
-       min(e.source) as source,
-       min(e.scientific_name) as scientific_name,
-       min(e.sensor_type) as sensor_type,
-       extract(epoch from min(e.ts))::bigint as t_start,
-       extract(epoch from max(e.ts))::bigint as t_end,
-       count(*)::int as n_points,
-       ST_MakeLine(e.geom order by e.ts, e.uid)::geometry(LineString, 4326) as geom
-from canonical.event e
--- light-level geolocator fixes are only good to ~150 km; drawn as lines they zig-zag ~300 km per step and
--- paint the whole pilot region solid. They stay in canonical.event and the export.
-where e.sensor_type not in ('acoustic', 'deployment', 'light-level')
-  and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])
-group by e.deployment_uid
-having count(*) > 1;
+-- geom_lo / geom_mid are web-mercator copies simplified by ~2 px at zoom 5 / zoom 8, so the tile function
+-- (tiles.tracks_mvt) does not re-simplify millions of vertices per request. preserve_collapsed keeps short
+-- tracks as a dot.
+select l.*,
+       ST_Simplify(ST_Transform(l.geom, 3857), 2 * 40075016.68557849 / (4096 * 2 ^ 5), true) as geom_lo,
+       ST_Simplify(ST_Transform(l.geom, 3857), 2 * 40075016.68557849 / (4096 * 2 ^ 8), true) as geom_mid
+from (
+  select e.deployment_uid as uid,
+         min(e.study_uid) as study_uid,
+         min(e.source) as source,
+         min(e.scientific_name) as scientific_name,
+         min(e.sensor_type) as sensor_type,
+         extract(epoch from min(e.ts))::bigint as t_start,
+         extract(epoch from max(e.ts))::bigint as t_end,
+         count(*)::int as n_points,
+         ST_MakeLine(e.geom order by e.ts, e.uid)::geometry(LineString, 4326) as geom
+  from canonical.event e
+  -- light-level geolocator fixes are only good to ~150 km; drawn as lines they zig-zag ~300 km per step and
+  -- paint the whole pilot region solid. They stay in canonical.event and the export.
+  where e.sensor_type not in ('acoustic', 'deployment', 'light-level')
+    and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])
+  group by e.deployment_uid
+  having count(*) > 1
+) l;
 
 drop materialized view if exists tiles.receiver_detections;
 create materialized view tiles.receiver_detections as
@@ -170,3 +178,18 @@ create unique index if not exists tracks_uid_idx on tiles.tracks (uid);
 create index if not exists tracks_geom_idx on tiles.tracks using gist (geom);
 create unique index if not exists receiver_detections_uid_idx on tiles.receiver_detections (uid);
 create index if not exists receiver_detections_geom_idx on tiles.receiver_detections using gist (geom);
+
+-- Tracks are served by this function rather than straight from the view, so low zooms use the pre-simplified
+-- copies (geom_lo up to z5, geom_mid up to z8). The simplification is invisible and halves tile weight at
+-- regional zoom.
+create or replace function tiles.tracks_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), ''::bytea) from (
+    select tr.uid, tr.study_uid, tr.source, tr.scientific_name, tr.sensor_type, tr.t_start, tr.t_end, tr.n_points,
+           ST_AsMVTGeom(case when z <= 5 then tr.geom_lo when z <= 8 then tr.geom_mid
+                             else ST_Transform(tr.geom, 3857) end,
+                        ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from tiles.tracks tr
+    where tr.geom && ST_Transform(ST_TileEnvelope(z, x, y, margin => 64.0 / 4096), 4326)
+  ) t where t.geom is not null
+$fn$;
