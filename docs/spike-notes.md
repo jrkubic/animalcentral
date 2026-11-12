@@ -79,7 +79,7 @@ licenses for pilot-region Movebank studies on 2026-11-10 and confirmed "go ahead
 **QC flags:** Movebank `low_argos_class` 35,267 and `speed` 10,494; ATN `speed` 97. **No cross-source duplicates**, which is consistent with the research finding that ATN/OBIS overlap is undocumented.
 
 **Movebank studies skipped for size** (over the 250k-location per-study cap): 1448377103 (1.13M), 1509697502 (9.22M),
-17469219 (2.39M), 2553108901 (560k), 288396691 (2.61M), 2944153255 (328k), 8868155 (2.69M), 9299692009 (440k). These need a time-windowed fetch in a later phase.
+17469219 (2.39M), 2553108901 (560k), 288396691 (2.61M), 2944153255 (328k), 8868155 (2.69M), 9299692009 (440k). These need a time-windowed fetch in a later phase (done 2026-11-12, see below).
 
 ### Corrections to the read-only probe
 - (c) Not every study answers with a license page first. In the trial, only 4 of the first studies reached did. The `license-md5` handshake **works with md5 alone** (no cookie): 54 licenses were accepted and each study's data arrived on the second request.
@@ -156,6 +156,48 @@ licenses for pilot-region Movebank studies on 2026-11-10 and confirmed "go ahead
 | 344144451 | Georgia 4-H Releases 5 year old Education Turtle | CUSTOM | 2026-11-11 16:40:16 |
 | 45989874 | Bald eagle / Haliaeetus leucocephalus / Bullis | CUSTOM | 2026-11-11 16:40:34 |
 | 905127805 | DLC Pilot ACC, Lemur catta | CUSTOM | 2026-11-11 16:42:52 |
+
+## Windowed run of the 8 big studies (2026-11-12)
+
+Command: `ingest movebank --events --accept-licenses` (followups branch). Each study over 250k deployed locations
+(`--window-over`) was fetched one calendar month at a time with `timestamp_start` / `timestamp_end` (yyyyMMddHHmmssSSS,
+both ends inclusive, verified live). Events took 51 minutes, mapping 37, QC a few. All steps `ok`, exit 0, **0 mapping
+errors**, no failed months. The run used the first version of the "closed month" rule (any month before the last
+fix's month). A cleanup then dropped the one month per study that the 30-day rule would not have closed, and a rerun
+fetched those months again: 26 requests, 311k records, about 23 minutes with mapping and QC.
+
+| Study id | Title | License | Deployed locations | Fixes in the box | Months |
+|---|---|---|---|---|---|
+| 1448377103 | Wood stork (Mycteria americana) Southeastern US 2004-2019 | CC_0 | 1.13M | 942,393 | 2004-05 → 2019-09 |
+| 1509697502 | Delmarva Wintering Waterfowl AIV and Poultry | CC_0 | 9.22M | 5,402,000 | 2019-05 → 2026-11 |
+| 17469219 | Egrets & Herons | CC_BY_NC | 2.39M | 1,467,451 | 2014-03 → 2026-04 |
+| 2553108901 | GPS tracking of white-tailed deer in western Virginia | CC_0 | 560k | 561,048 | 2019-01 → 2021-12 |
+| 288396691 | Black Vultures and Turkey Vultures Southeastern USA | CC_BY_NC | 2.61M | 2,473,786 | 2013-06 → 2015-09 |
+| 2944153255 | American Herring Gulls - GPS - Lobster Bay, Southwest Nova Scotia, Canada | CC_0 | 328k | 323,297 | 2019-05 → 2022-08 |
+| 8868155 | Osprey Bierregaard North and South America | CUSTOM | 2.69M | 1,537,045 | 2000-06 → 2019-10 |
+| 9299692009 | American Herring Gulls GPS - Acadia University - Lobster Bay, SW Nova Scotia | CC_BY_NC | 440k | 417,533 | 2019-05 → 2024-05 |
+
+Movebank now holds **16,680,585 fixes from 63 studies** (was 3.56M from 55). QC flags: `low_argos_class` 40,388 and
+`speed` 18,003 (ATN `speed` 97). 1,014,795 Movebank fixes have no species: 593k from studies listing several taxa
+(Delmarva 494k, Egrets & Herons 94k), 422k from studies listing none.
+
+**Tiles at this size:** z4 tracks tiles were ~2.4 MB and z10–12 took 0.7–1 s. One-pixel simplification per zoom band
+and cutting tracks to the tile above z8 brought them to ~0.8 MB and ~0.1 s. A browser timing note: waiting for
+`map.loaded() && map.areTilesLoaded()` with Playwright's `wait_for_function` reported ~11 s per move; the map's own
+`idle` event fires within 1 s. Use `idle`.
+
+### Movebank licenses accepted for the windowed run (8; 1 is CUSTOM; 62 in total)
+
+| Study id | License | Accepted (UTC) |
+|---|---|---|
+| 1448377103 | CC_0 | 2026-11-12 20:57:18 |
+| 1509697502 | CC_0 | 2026-11-12 21:03:39 |
+| 17469219 | CC_BY_NC | 2026-11-12 21:19:55 |
+| 2553108901 | CC_0 | 2026-11-12 21:28:28 |
+| 288396691 | CC_BY_NC | 2026-11-12 21:30:18 |
+| 2944153255 | CC_0 | 2026-11-12 21:35:47 |
+| 8868155 | CUSTOM | 2026-11-12 21:37:21 |
+| 9299692009 | CC_BY_NC | 2026-11-12 21:46:33 |
 
 ## Plan corrections (Step 5)
 
