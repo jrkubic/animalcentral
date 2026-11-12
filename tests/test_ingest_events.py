@@ -299,6 +299,127 @@ def test_atn_catalog_survives_a_failing_info_page(db, httpx_mock):
     assert get_cursor(db, "atn", "info:ioos_atn_contacts") is None
 
 
+# --- big studies are fetched one calendar month at a time ----------------------------------------
+
+BIG = {**MB_STUDY, "number_of_deployed_locations": "900000",
+       "timestamp_first_deployed_location": "2019-05-01 12:00:00.000",
+       "timestamp_last_deployed_location": "2019-06-20 08:00:00.000"}
+MB_HEADER_ONLY = MB_EVENTS.split("\n", 1)[0] + "\n"
+
+
+def mb_month_url(study_id, yyyymm):
+    return re.compile(rf"https://www\.movebank\.org/.*study_id={study_id}&.*timestamp_start={yyyymm}01000000000.*")
+
+
+def windows_requested(httpx_mock):
+    return [r.url.params.get("timestamp_start", "")[:6] for r in httpx_mock.get_requests()]
+
+
+def test_month_windows_cover_first_to_last_month():
+    ws = movebank.month_windows("2019-11-15 10:00:00.000", "2020-02-03 00:00:00.000")
+    assert [w.label for w in ws] == ["2019-11", "2019-12", "2020-01", "2020-02"]
+    assert (ws[0].start, ws[0].end) == ("20191101000000000", "20191130235959999")
+    assert ws[3].end == "20200229235959999"  # leap year
+    assert [w.closed for w in ws] == [True, True, True, False]  # the last month can still grow
+    assert movebank.month_windows("", "2020-02-03 00:00:00.000") == []
+    assert movebank.month_windows("2021-01-01", "2020-01-01") == []
+
+
+def test_movebank_big_study_is_fetched_month_by_month(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_EVENTS)
+    httpx_mock.add_response(url=mb_month_url("42", "201906"), text=MB_HEADER_ONLY)
+    assert movebank.ingest_events(db, http(), None, window_over=250_000) == 2
+    assert windows_requested(httpx_mock) == ["201905", "201906"]
+    assert httpx_mock.get_requests()[0].url.params["timestamp_end"] == "20190531235959999"
+    assert get_cursor(db, movebank.SOURCE, "events:42:2019-05") == "done"
+    assert get_cursor(db, movebank.SOURCE, "events:42:2019-06") is None  # still open
+    assert get_cursor(db, movebank.SOURCE, "events:42") == BIG["timestamp_last_deployed_location"]
+
+
+def test_movebank_rerun_fetches_only_open_and_new_months(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_EVENTS)
+    httpx_mock.add_response(url=mb_month_url("42", "201906"), text=MB_HEADER_ONLY)
+    movebank.ingest_events(db, http(), None, window_over=250_000)
+    seed_studies(db, [{**BIG, "timestamp_last_deployed_location": "2019-07-02 00:00:00.000"}])
+    httpx_mock.add_response(url=mb_month_url("42", "201906"), text=MB_HEADER_ONLY)
+    httpx_mock.add_response(url=mb_month_url("42", "201907"), text=MB_HEADER_ONLY)
+    movebank.ingest_events(db, http(), None, window_over=250_000)
+    assert windows_requested(httpx_mock) == ["201905", "201906", "201906", "201907"]
+    assert get_cursor(db, movebank.SOURCE, "events:42:2019-06") == "done"
+
+
+def test_movebank_failed_month_keeps_the_study_open(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), status_code=400, text="bad request")
+    httpx_mock.add_response(url=mb_month_url("42", "201906"), text=MB_HEADER_ONLY)
+    skips = Skips()
+    movebank.ingest_events(db, http(), None, window_over=250_000, skips=skips)
+    assert windows_requested(httpx_mock) == ["201905", "201906"]  # one bad month does not stop the others
+    assert get_cursor(db, movebank.SOURCE, "events:42:2019-05") is None
+    assert get_cursor(db, movebank.SOURCE, "events:42") is None
+    assert skips.counts() == {"http_error": 1} and "42 2019-05" in skips.items[0][1]
+
+
+def test_movebank_big_study_license_is_accepted_once_and_reused(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_LICENSE)
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_EVENTS)
+    httpx_mock.add_response(url=mb_month_url("42", "201906"), text=MB_HEADER_ONLY)
+    assert movebank.ingest_events(db, http(), None, window_over=250_000, accept_licenses=True) == 2
+    md5 = hashlib.md5(MB_LICENSE.encode("utf-8")).hexdigest()
+    reqs = httpx_mock.get_requests()
+    assert "license-md5" not in reqs[0].url.params
+    assert reqs[1].url.params["license-md5"] == md5 and reqs[2].url.params["license-md5"] == md5
+    assert len(licenses(db)) == 1
+
+
+def test_movebank_big_study_without_license_stops_after_one_request(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_LICENSE)
+    skips = Skips()
+    movebank.ingest_events(db, http(), None, window_over=250_000, skips=skips)
+    assert len(httpx_mock.get_requests()) == 1 and skips.counts() == {"license": 1}
+
+
+def test_movebank_big_study_without_dates_is_skipped(db, httpx_mock):
+    seed_studies(db, [{**BIG, "timestamp_first_deployed_location": ""}])
+    skips = Skips()
+    assert movebank.ingest_events(db, http(), None, window_over=250_000, skips=skips) == 0
+    assert skips.counts() == {"size": 1} and httpx_mock.get_requests() == []
+
+
+def test_movebank_limit_stops_inside_a_windowed_study(db, httpx_mock):
+    seed_studies(db, [BIG])
+    httpx_mock.add_response(url=mb_month_url("42", "201905"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None, window_over=250_000, limit=1) == 1
+    assert windows_requested(httpx_mock) == ["201905"]
+    assert get_cursor(db, movebank.SOURCE, "events:42:2019-05") is None
+    assert get_cursor(db, movebank.SOURCE, "events:42") is None
+
+
+def test_movebank_stored_license_is_reused(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    db.execute("insert into ops.accepted_license (source, study_id, md5, terms) values ('movebank', '42', 'abc', 't')")
+    db.commit()
+    httpx_mock.add_response(url=mb_url("42"), text=MB_EVENTS)
+    assert movebank.ingest_events(db, http(), None, accept_licenses=False) == 2
+    (req,) = httpx_mock.get_requests()
+    assert req.url.params["license-md5"] == "abc"
+
+
+def test_movebank_changed_license_must_be_accepted_again(db, httpx_mock):
+    seed_studies(db, [MB_STUDY])
+    db.execute("insert into ops.accepted_license (source, study_id, md5, terms) values ('movebank', '42', 'old', 't')")
+    db.commit()
+    httpx_mock.add_response(url=mb_url("42"), text=MB_LICENSE)
+    skips = Skips()
+    assert movebank.ingest_events(db, http(), None, accept_licenses=False, skips=skips) == 0
+    assert skips.counts() == {"license": 1}
+    assert licenses(db)[0]["md5"] == "old"
+
+
 def test_movebank_license_acceptance_survives_a_later_rollback(db, httpx_mock, monkeypatch):
     seed_studies(db, [MB_STUDY])
     httpx_mock.add_response(url=mb_url("42"), text=MB_LICENSE)

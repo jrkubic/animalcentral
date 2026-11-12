@@ -5,12 +5,13 @@ Downloading a study's events may first return its license terms. They are accept
 """
 from __future__ import annotations
 
+import calendar
 import csv
 import hashlib
 import io
 import logging
 from itertools import islice
-from typing import Callable, Iterable, Iterator
+from typing import Callable, Iterable, Iterator, NamedTuple
 
 from animalcentral.config import MOVEBANK_API, PILOT_BBOX, in_bbox
 from animalcentral.http import Http, HttpError
@@ -73,11 +74,40 @@ def _unexpected(study_id: str, text: str, what: str) -> MovebankUnexpectedRespon
     return MovebankUnexpectedResponse(f"Movebank study {study_id}: {what}: {snippet!r}")
 
 
-def fetch_events(http: Http, study_id: str, *, accept_license: bool,
-                 on_accept: Callable[[str, str], None]) -> Iterator[dict[str, str]]:
-    """Return the study's event rows lazily. The HTTP work and the response checks happen before this returns."""
+class Window(NamedTuple):
+    """One calendar month of a study, in Movebank's yyyyMMddHHmmssSSS form (both ends inclusive)."""
+    label: str  # "YYYY-MM"
+    start: str
+    end: str
+    closed: bool  # before the study's last month, so it will not gain fixes (barring backfills)
+
+
+def month_windows(first: str, last: str) -> list[Window]:
+    """Calendar months from the month of `first` to the month of `last` (catalog timestamps, 'YYYY-MM-DD ...')."""
+    try:
+        y, m, y1, m1 = int(first[:4]), int(first[5:7]), int(last[:4]), int(last[5:7])
+    except (TypeError, ValueError):
+        return []
+    out = []
+    while (y, m) <= (y1, m1):
+        days = calendar.monthrange(y, m)[1]
+        out.append(Window(f"{y:04d}-{m:02d}", f"{y:04d}{m:02d}01000000000", f"{y:04d}{m:02d}{days:02d}235959999",
+                          (y, m) < (y1, m1)))
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def fetch_events(http: Http, study_id: str, *, accept_license: bool, on_accept: Callable[[str, str], None],
+                 window: Window | None = None, license_md5: str | None = None) -> Iterator[dict[str, str]]:
+    """Return the study's event rows lazily. The HTTP work and the response checks happen before this returns.
+
+    license_md5 is a license accepted earlier. If Movebank still answers with terms, they have changed and
+    must be accepted again.
+    """
     params = {"entity_type": "event", "study_id": study_id, "attributes": ",".join(EVENT_ATTRS)}
-    resp = http.get(MOVEBANK_API, params=params)
+    if window is not None:
+        params.update(timestamp_start=window.start, timestamp_end=window.end)
+    resp = http.get(MOVEBANK_API, params={**params, "license-md5": license_md5} if license_md5 else params)
     text, kind = resp.text, _classify(resp.text)
     if kind == "license":
         if not accept_license:
@@ -123,15 +153,19 @@ def ingest_catalog(conn, http: Http, run_id: int, *, skips: Skips | None = None)
 
 
 def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int | None = None,
-                  accept_licenses: bool = False, max_locations: int = 250_000,
+                  accept_licenses: bool = False, max_locations: int = 10_000_000, window_over: int = 250_000,
                   skips: Skips | None = None) -> int:
     """Fetch events for studies selected from the catalog.
 
     Studies are selected by their main location only: a study whose main location is outside the box
-    is never fetched, even if some of its fixes fall inside.
+    is never fetched, even if some of its fixes fall inside. Studies with more than `window_over`
+    deployed locations are fetched one calendar month at a time; finished months are remembered, so a
+    rerun only fetches the open last month and newer ones. Studies over `max_locations` are skipped.
     """
     studies = [r["payload"] for r in conn.execute(
         "select payload from raw.record where source = %s and kind = 'study' order by source_key", (SOURCE,))]
+    accepted = {r["study_id"]: r["md5"] for r in conn.execute(
+        "select study_id, md5 from ops.accepted_license where source = %s", (SOURCE,))}
     skips = Skips() if skips is None else skips
     total, needs_license = 0, []
     too_big = [(s["id"], s.get("number_of_deployed_locations")) for s in studies
@@ -140,6 +174,13 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
         sid, marker = s["id"], s.get("timestamp_last_deployed_location") or ""
         if marker and get_cursor(conn, SOURCE, f"events:{sid}") == marker:
             continue  # unchanged since the last complete fetch (an empty marker never counts)
+        n = to_float(s.get("number_of_deployed_locations"))
+        windows: list[Window | None] = [None]
+        if n is not None and n > window_over:
+            windows = month_windows(s.get("timestamp_first_deployed_location") or "", marker)
+            if not windows:
+                skips.add("size", f"{sid} ({s.get('number_of_deployed_locations')}, no dates to split by)")
+                continue
 
         def remember(md5: str, terms: str, sid: str = sid) -> None:
             conn.execute(
@@ -147,27 +188,48 @@ def ingest_events(conn, http: Http, run_id: int, *, bbox=PILOT_BBOX, limit: int 
                 "on conflict (source, study_id) do update set md5 = excluded.md5, terms = excluded.terms, "
                 "accepted_at = now()", (SOURCE, sid, md5, terms))
             conn.commit()  # Movebank has recorded the acceptance; a later rollback must not forget it
+            accepted[sid] = md5
 
-        try:
-            rows = fetch_events(http, sid, accept_license=accept_licenses, on_accept=remember)
-        except LicenseNotAccepted:
-            needs_license.append(sid)
-            skips.add("license", sid)
-            continue
-        except (HttpError, MovebankUnexpectedResponse) as exc:
-            log.warning("movebank study %s: skipped, %s", sid, exc)
-            skips.add("unexpected_response" if isinstance(exc, MovebankUnexpectedResponse) else "http_error",
-                      f"{sid}: {exc}")
-            continue
-        clipped = clip_rows(rows, bbox)
-        kept = clipped if limit is None else islice(clipped, max(0, limit - total))
-        ctx = {"study_id": sid, "license": s.get("license_type") or ""}
-        while chunk := list(islice(kept, CHUNK)):  # never hold a whole study's rows at once
-            total += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in chunk], run_id)
-        truncated = limit is not None and next(clipped, None) is not None  # rows left over: the limit cut the fetch
-        if marker and not truncated:  # only a complete fetch advances the cursor
+        complete = True
+        for w in windows:
+            done_key = f"events:{sid}:{w.label}" if w else None
+            if done_key and get_cursor(conn, SOURCE, done_key) == "done":
+                continue
+            where = f"{sid} {w.label}" if w else sid
+            try:
+                rows = fetch_events(http, sid, accept_license=accept_licenses, on_accept=remember, window=w,
+                                    license_md5=accepted.get(sid))
+            except LicenseNotAccepted:
+                needs_license.append(sid)
+                skips.add("license", sid)
+                complete = False
+                break
+            except (HttpError, MovebankUnexpectedResponse) as exc:
+                log.warning("movebank study %s: skipped, %s", where, exc)
+                skips.add("unexpected_response" if isinstance(exc, MovebankUnexpectedResponse) else "http_error",
+                          f"{where}: {exc}")
+                complete = False
+                continue
+            clipped = clip_rows(rows, bbox)
+            kept = clipped if limit is None else islice(clipped, max(0, limit - total))
+            ctx = {"study_id": sid, "license": s.get("license_type") or ""}
+            got = 0
+            while chunk := list(islice(kept, CHUNK)):  # never hold a whole study's rows at once
+                got += put_records(conn, SOURCE, "event", [(r["event_id"], {**r, **ctx}) for r in chunk], run_id)
+            total += got
+            truncated = limit is not None and next(clipped, None) is not None  # rows left over: the limit cut it
+            if truncated:
+                complete = False
+            elif done_key and w.closed:
+                set_cursor(conn, SOURCE, done_key, "done")
+            conn.commit()
+            if w:
+                log.info("movebank study %s: %d fixes in the box", where, got)
+            if limit is not None and total >= limit:
+                break
+        if marker and complete:  # only a complete fetch advances the cursor
             set_cursor(conn, SOURCE, f"events:{sid}", marker)
-        conn.commit()
+            conn.commit()
         if limit is not None and total >= limit:
             break
     if needs_license:
