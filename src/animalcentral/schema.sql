@@ -128,6 +128,12 @@ returns geometry language sql immutable parallel safe as $fn$
   select ST_Transform(ST_ClipByBox2D(g, ST_MakeEnvelope(-180, -85.0511, 180, 85.0511)::box2d), 3857)
 $fn$;
 
+-- One screen pixel at zoom z, in web-mercator metres: MapLibre draws a 4096-unit tile 512 px wide.
+create or replace function tiles.pixel(z integer)
+returns double precision language sql immutable parallel safe as $fn$
+  select 8 * 40075016.68557849 / (4096 * 2 ^ z)
+$fn$;
+
 create or replace view tiles.study_footprints as
 select uid, source, title, access,
        array_to_string(taxa, '|') as taxa,
@@ -140,12 +146,15 @@ where footprint is not null;
 -- The tile matviews are derived data, so init-db rebuilds them; a changed definition then always takes effect.
 drop materialized view if exists tiles.tracks;
 create materialized view tiles.tracks as
--- geom_lo / geom_mid are web-mercator copies simplified by 2 tile units (4096 per tile) at zoom 5 / zoom 8,
--- so the tile function (tiles.tracks_mvt) does not re-simplify millions of vertices per request.
--- A track shorter than that collapses; ST_AsMVTGeom then drops it at those zooms (it is sub-pixel there).
+-- geom_z2 .. geom_z8 are web-mercator copies for the zoom bands z0-2, z3-4, z5-6 and z7-8, each simplified by
+-- one screen pixel at the band's top zoom (tiles.pixel), so the tile function (tiles.tracks_mvt) does not
+-- re-simplify millions of vertices per request. At 16M fixes this took the opening z4 tiles from ~2.4 MB to
+-- ~0.5 MB. A track shorter than a pixel collapses; ST_AsMVTGeom then drops it at those zooms.
 select l.uid, l.study_uid, l.source, l.scientific_name, l.sensor_type, l.t_start, l.t_end, l.n_points, l.geom,
-       ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 5), true) as geom_lo,
-       ST_Simplify(l.g3857, 2 * 40075016.68557849 / (4096 * 2 ^ 8), true) as geom_mid
+       ST_Simplify(l.g3857, tiles.pixel(2), true) as geom_z2,
+       ST_Simplify(l.g3857, tiles.pixel(4), true) as geom_z4,
+       ST_Simplify(l.g3857, tiles.pixel(6), true) as geom_z6,
+       ST_Simplify(l.g3857, tiles.pixel(8), true) as geom_z8
 from (
   select t.*, tiles.to_mercator(t.geom) as g3857 from (
   select e.deployment_uid as uid,
@@ -208,14 +217,16 @@ returns bytea language sql stable parallel safe as $fn$
   ) t where t.geom is not null
 $fn$;
 
--- Low zooms use the pre-simplified copies (geom_lo up to z5, geom_mid up to z8): invisible, and it halves tile
--- weight at regional zoom.
+-- Up to z8 tiles use the pre-simplified copy for their band. Above that, a track is cut to the (widened) tile
+-- before it is transformed: tracks run to 480k vertices and a tile overlaps ~350 of them by bounding box, so
+-- transforming whole tracks took ~650 ms a tile against ~80 ms.
 create or replace function tiles.tracks_mvt(z integer, x integer, y integer)
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), ''::bytea) from (
     select tr.uid, tr.study_uid, tr.source, tr.scientific_name, tr.sensor_type, tr.t_start, tr.t_end, tr.n_points,
-           ST_AsMVTGeom(case when z <= 5 then tr.geom_lo when z <= 8 then tr.geom_mid
-                             else tiles.to_mercator(tr.geom) end,
+           ST_AsMVTGeom(case when z <= 2 then tr.geom_z2 when z <= 4 then tr.geom_z4
+                             when z <= 6 then tr.geom_z6 when z <= 8 then tr.geom_z8
+                             else ST_Transform(ST_ClipByBox2D(tr.geom, tiles.tile_bbox(z, x, y)::box2d), 3857) end,
                         ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.tracks tr
     where tr.geom && tiles.tile_bbox(z, x, y)
