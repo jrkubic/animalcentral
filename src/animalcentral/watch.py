@@ -26,6 +26,7 @@ from animalcentral.feeds import CLIENTS, make_http
 from animalcentral.feeds.common import FeedError, Pull
 from animalcentral.http import Http
 from animalcentral.mapping import map_source
+from animalcentral.mappers.common import parse_ts
 from animalcentral.ops import finish_run, get_cursor, set_cursor, start_run
 from animalcentral.qc import refresh_tile_views, run_qc
 from animalcentral.team import Team, iso_z, load_team
@@ -181,17 +182,27 @@ def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle
     return result
 
 
+def _when(value: str | None) -> datetime | None:
+    try:
+        return parse_ts(value) if value else None
+    except ValueError:  # an unreadable cursor counts as none
+        return None
+
+
 def _tiles(conn: psycopg.Connection, cycle: Cycle, now: datetime, every: timedelta) -> None:
-    if cycle.new and not get_cursor(conn, SOURCE, TILES_STALE):
+    # Whatever this cycle's runs changed in raw counts, not just the feeds that succeeded: a feed that fails after
+    # committing some files has still changed the map, and its retry will find those rows already stored.
+    changed = conn.execute("select exists (select 1 from raw.record where source = %s and run_id = any(%s)) as x",
+                           (SOURCE, cycle.run_ids)).fetchone()["x"]
+    if changed and not get_cursor(conn, SOURCE, TILES_STALE):
         set_cursor(conn, SOURCE, TILES_STALE, iso_z(now))
         conn.commit()
     if not get_cursor(conn, SOURCE, TILES_STALE):
         cycle.tiles = "tiles up to date"
         return
-    last = get_cursor(conn, SOURCE, TILES_REFRESHED)
-    if last and now - datetime.fromisoformat(last.replace("Z", "+00:00")) < every:
-        due = datetime.fromisoformat(last.replace("Z", "+00:00")) + every
-        cycle.tiles = f"tiles refresh due after {due:%H:%M} UTC"
+    last = _when(get_cursor(conn, SOURCE, TILES_REFRESHED))
+    if last and now - last < every:
+        cycle.tiles = f"tiles refresh due after {last + every:%H:%M} UTC"
         return
 
     def refresh(run_id: int) -> tuple[int, int, str | None]:

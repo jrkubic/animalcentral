@@ -286,3 +286,19 @@ def test_a_live_client_runs_through_the_cycle(db, team, httpx_mock):
     assert not result.failed and result.new == 1
     assert get_cursor(db, "team", "feed:watch-team:lotek") == '{"45001": "2026-11-12T13:00:12Z"}'
     assert db.execute("select count(*) as n from canonical.event where source = 'team'").fetchone()["n"] == 1
+
+
+@pytest.mark.db
+def test_fixes_committed_by_a_feed_that_then_failed_still_mark_the_tiles_stale(db, team, monkeypatch):
+    cycle(db, team, Fake("argos"), now=T0)  # refreshed at T0
+    real = watch.import_inputs
+
+    def import_then_fail(conn, t, inputs, run_id, **kw):
+        real(conn, t, inputs, run_id, **kw)  # the fixes are committed...
+        raise RuntimeError("connection lost")  # ...then something breaks before the cursor moves
+    monkeypatch.setattr(watch, "import_inputs", import_then_fail)
+    failed, _ = cycle(db, team, Fake("lotek"), now=T0 + timedelta(minutes=10))
+    monkeypatch.undo()
+    assert failed.failed and failed.tiles == "tiles refresh due after 13:00 UTC"
+    retry, _ = cycle(db, team, Fake("lotek"), now=T0 + 2 * HOUR)  # stored already: nothing new, but still stale
+    assert retry.new == 0 and retry.tiles == "tiles refreshed"

@@ -78,7 +78,8 @@ def test_requests_are_signed_over_the_exact_body(httpx_mock):
 
 def test_only_the_team_s_changed_deployments_are_downloaded(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", match_content=LIST_BODY, content=DEPLOYMENTS)
-    httpx_mock.add_response(url=URL, method="POST", match_content=b"action=download_deployment&id=5f1a2b3c4d5e6f7a8b9c0d1e",
+    httpx_mock.add_response(url=URL, method="POST",
+                            match_content=b"action=download_deployment&id=5f1a2b3c4d5e6f7a8b9c0d1e",
                             content=portal_zip())
     # LH2024_A is unchanged since the cursor; SOMEONE_ELSE is not in the team file
     cursor = json.dumps({"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"})
@@ -87,7 +88,8 @@ def test_only_the_team_s_changed_deployments_are_downloaded(httpx_mock):
         ("wildlife_computers:LH2024_B.zip!222222-Argos.csv", None),
         ("wildlife_computers:LH2024_B.zip!222222-Locations.csv", None)]
     assert pull.vendor is None  # the import detects the Locations file, as for a zip on the command line
-    assert json.loads(pull.cursor) == {"5f1a2b3c4d5e6f7a8b9c0d1e": "1730000000", "5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
+    assert json.loads(pull.cursor) == {"5f1a2b3c4d5e6f7a8b9c0d1e": "1730000000",
+                                       "5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
     assert "1 of 2 deployments changed" in pull.note
 
 
