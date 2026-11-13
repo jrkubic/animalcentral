@@ -193,3 +193,27 @@ def test_a_bad_team_file_stops_before_touching_the_database(db, run):
     result = run(team=TEAM.replace('vendor = "lotek"', 'vendor = "telonics"'))
     assert result.exit_code == 2 and "unknown vendor 'telonics'" in result.output
     assert count(db, "ops.ingest_run") == 0
+
+
+@pytest.mark.db
+def test_a_portal_zip_with_two_locations_files_stores_shared_rows_once(db, run, tmp_path):
+    solved = (FIXTURES / "wc-2024-1-Locations.csv").read_text(encoding="utf-8")
+    argos_only = "\n".join(line for line in solved.splitlines() if "FastGPS" not in line) + "\n"
+    archive = tmp_path / "222222.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("222222-Locations.csv", argos_only)
+        z.writestr("LH2024_B-222222-1-Locations.csv", solved)
+        z.writestr("222222-Argos.csv", "DeployID,Ptt,Instr,RecordType\n")
+    first = run(archive, "--vendor", "wildlife_computers")  # a forced vendor does not make the Argos.csv an error
+    assert first.exit_code == 0, first.output
+    assert "222222-Argos.csv" in first.output and "left out" in first.output
+    assert count(db, "raw.record where kind = 'fix'") == 5
+    again = run(archive)
+    assert again.exit_code == 0 and "new=1" not in again.output and "new=0" in again.output
+
+
+@pytest.mark.db
+def test_missing_paths_fail_before_anything_is_written(db, run, tmp_path):
+    result = run(tmp_path / "nope.csv")
+    assert result.exit_code == 2 and "does not exist" in result.output
+    assert count(db, "ops.ingest_run") == 0

@@ -8,7 +8,6 @@ without importing the files again.
 from __future__ import annotations
 
 import hashlib
-import io
 import re
 import zipfile
 from collections import Counter
@@ -134,8 +133,11 @@ def write_catalog(conn: psycopg.Connection, team: Team, run_id: int | None) -> N
 
 
 def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, explicit: bool, run_id: int | None,
-                vendor: str | None = None) -> FileResult:
-    result = FileResult(name)
+                vendor: str | None = None, written: set[str] | None = None) -> FileResult:
+    """Parse one file and store its fixes. `written` holds the keys earlier files of this import stored: a fix in
+    two files (a WC zip's un-numbered and solver-run Locations) is stored by the first only, so its `file` does not
+    flip on every re-import."""
+    result, written = FileResult(name), written if written is not None else set()
     text = decode(data)
     result.vendor = vendor or detect(name, text)
     if result.vendor is None:
@@ -145,14 +147,21 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
     try:
         parsed = PARSERS[result.vendor](text)
     except ValueError as exc:
+        # With --vendor, a zip's or folder's other files (WC Argos.csv, Behavior.csv...) are expected not to parse.
+        result.ignored = not explicit and vendor is not None
         result.error = f"{result.vendor}: {exc}"
         return result
     records = {}
     for fix in parsed.fixes:
+        key = fix_key(result.vendor, fix)
+        if key in written:
+            parsed.skip("in an earlier file")
+            continue
         payload = _fix_payload(team, result.vendor, json_safe(fix), name)
         result.unresolved += payload["deployment"] is None
-        records[fix_key(result.vendor, fix)] = payload
-    result.rows, result.fixes, result.skipped = parsed.rows, len(parsed.fixes), parsed.skipped
+        records[key] = payload
+    written.update(records)
+    result.rows, result.fixes, result.skipped = parsed.rows, len(records), parsed.skipped
     result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id)
     return result
 
@@ -181,9 +190,9 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
     """Write the study, deployments and every file's fixes; commit after each file."""
     write_catalog(conn, team, run_id)
     conn.commit()
-    results = []
+    results, written = [], set()
     for name, data, explicit in read_inputs(paths):
-        results.append(import_file(conn, team, name, data, explicit, run_id, vendor))
+        results.append(import_file(conn, team, name, data, explicit, run_id, vendor, written))
         conn.commit()
     reresolve(conn, team, run_id)
     conn.commit()

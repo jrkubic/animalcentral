@@ -203,7 +203,8 @@ def _import_summary(results: list[FileResult], team_file: Path) -> None:
 @app.command("import")
 def import_cmd(
     team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML)."),
-    paths: list[Path] = typer.Argument(None, help="Vendor files, folders or zips. None: re-read the team file only."),
+    paths: list[Path] = typer.Argument(None, exists=True, help="Vendor files, folders or zips. None: re-read the "
+                                       "team file only."),
     vendor: str | None = typer.Option(None, "--vendor", help=f"Read every file as this vendor's format when the "
                                       f"headers are ambiguous: {' | '.join(VENDORS)}."),
     then_map: bool = typer.Option(True, "--map/--no-map", help="Map the team source and run its QC afterwards."),
