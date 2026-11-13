@@ -191,3 +191,11 @@ def test_feeds_must_be_tables(tmp_path):
     text = 'feeds = "lotek"\n' + GOOD[:GOOD.index("[feeds.wildlife_computers]")]
     with pytest.raises(TeamError, match=r"\[feeds\.<vendor>\]"):
         load_team(write(tmp_path, text))
+
+
+@pytest.mark.parametrize("value", ["wc_secret_key", "Hunter2", "my password", "9LIVES"])
+def test_env_settings_must_look_like_variable_names_and_are_never_echoed(tmp_path, value):
+    text = GOOD.replace('secret_key_env = "WC_SECRET_KEY"', f'secret_key_env = "{value}"')
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, text))
+    assert "secret_key_env must name an environment variable" in str(exc.value) and value not in str(exc.value)

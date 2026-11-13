@@ -26,7 +26,8 @@ FEED_SETTINGS = {
     "argos": {"username_env": True, "password_env": True, "program": False},  # no program: one call per platform
     "kineis": {"username_env": True, "password_env": True},
 }
-ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# Upper case only: a mixed-case value is far more likely a password typed in the wrong place than a variable name.
+ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
 
 class TeamError(ValueError):
@@ -178,7 +179,7 @@ def _feeds(tables: Any) -> dict[str, dict[str, str]]:
                 if not isinstance(value, str):
                     raise TeamError(f"{where}: {name} must be the name of an environment variable")
                 if not ENV_NAME.match(value):
-                    raise TeamError(f"{where}: {name} must name an environment variable (letters, digits and _), "
+                    raise TeamError(f"{where}: {name} must name an environment variable (capitals, digits and _), "
                                     "not hold the value itself")
                 feed[name] = value
             elif name == "program":
