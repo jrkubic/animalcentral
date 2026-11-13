@@ -1,7 +1,8 @@
 // Martin serves the tiles; the API serves study details and CSV export. Filters run client-side as
 // MapLibre filter expressions over the tile properties (source, access, taxa, scientific_name, t_start, t_end).
 const TILES = window.ANIMALCENTRAL_TILES || `http://${location.hostname || "localhost"}:3000`;
-const COLOR = ["match", ["get", "source"], "movebank", "#c2410c", "atn", "#0369a1", "obis_otn", "#15803d", "#6b7280"];
+const COLOR = ["match", ["get", "source"], "movebank", "#c2410c", "atn", "#0369a1", "obis_otn", "#15803d",
+               "team", "#be185d", "#6b7280"];
 const NO_END = 4102444800; // 2100-01-01, for studies with no end date
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -30,12 +31,19 @@ function filters() {
   };
 }
 
+// Tracks, detections and density carry a source but no access, so the access filter picks sources for them: points
+// only exist for downloadable public studies and for your own tags (source "team", the only private studies).
+function pointSources(f) {
+  if (f.access === "metadata_only") return [];
+  if (f.access === "private") return f.sources.filter((s) => s === "team");
+  if (f.access === "public_download") return f.sources.filter((s) => s !== "team");
+  return f.sources;
+}
+
 // Species matching is exact and case-sensitive on the map; the dropdown only offers names as stored.
 // kind "study": taxa is a "|"-joined string; kind "track": scientific_name is one name.
 function expression(kind, f) {
-  // Tracks and detections only come from downloadable studies, so a metadata-only view has none.
-  if (kind === "track" && f.access === "metadata_only") return ["in", ["get", "source"], ["literal", []]];
-  const all = ["all", ["in", ["get", "source"], ["literal", f.sources]]];
+  const all = ["all", ["in", ["get", "source"], ["literal", kind === "track" ? pointSources(f) : f.sources]]];
   if (f.species) {
     all.push(kind === "study"
       ? ["in", `|${f.species}|`, ["concat", "|", ["coalesce", ["get", "taxa"], ""], "|"]]
@@ -49,7 +57,7 @@ function expression(kind, f) {
 
 const geom = (...types) => ["match", ["geometry-type"], types, true, false];
 const OUTLINED = geom("Polygon", "LineString"); // polygons get an outline; degenerate extents are lines
-const DOWNLOAD = ["==", ["get", "access"], "public_download"];
+const DOWNLOAD = ["in", ["get", "access"], ["literal", ["public_download", "private"]]]; // studies with points
 const LAYERS = [
   ["study-fill", "study", geom("Polygon")],
   ["study-outline-download", "study", ["all", OUTLINED, DOWNLOAD]],
@@ -87,8 +95,9 @@ const clampLat = (y) => Math.max(-90, Math.min(90, y));
 function updateExport() {
   const f = filters();
   const link = $("export");
-  // Points only exist for downloadable studies, so a metadata-only view has nothing to export.
-  const empty = f.access === "metadata_only" || !f.sources.length;
+  // Points only exist for downloadable studies and your own tags, so a metadata-only view has nothing to export.
+  const sources = pointSources(f);
+  const empty = !sources.length;
   link.classList.toggle("disabled", empty);
   link.setAttribute("aria-disabled", String(empty));
   link.textContent = empty ? "No points to download in this view" : "Download CSV for this view";
@@ -100,7 +109,7 @@ function updateExport() {
   const [west, east] = b.getEast() - b.getWest() >= 360 ? [-180, 180] : [wrapLon(b.getWest()), wrapLon(b.getEast())];
   const bbox = [west, clampLat(b.getSouth()), east, clampLat(b.getNorth())].map((v) => v.toFixed(4)).join(",");
   const params = new URLSearchParams({ bbox });
-  f.sources.forEach((s) => params.append("source", s));
+  sources.forEach((s) => params.append("source", s));
   if (f.species) params.set("species", f.species);
   // Same parsed integers as the map filter; blank or non-numeric input adds no date limit.
   if (Number.isFinite(f.startYear)) params.set("start", `${String(f.startYear).padStart(4, "0")}-01-01`);
@@ -138,16 +147,32 @@ function featureNote(p) {
   return `Track: ${p.scientific_name || "unidentified species"}, ${p.sensor_type}, ${p.n_points} points, ${range}`;
 }
 
+// A team track also names the animal, the tag and its deployment window, from the API: tiles carry only what the
+// filters need. Falls back to the plain track line if the request fails.
+async function teamNote(p) {
+  try {
+    const r = await fetch(`/api/deployments/${encodeURIComponent(p.uid)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    const off = d.deploy_off ? d.deploy_off.slice(0, 10) : "still deployed";
+    return `Your tag: ${d.animal} (${d.species || "unidentified species"}), ${d.vendor} tag ${d.tag}, ` +
+           `deployed ${(d.deploy_on || "?").slice(0, 10)} to ${off}; ${p.n_points} points drawn`;
+  } catch (err) {
+    return featureNote(p);
+  }
+}
+
+const ACCESS = { public_download: "Data downloadable", metadata_only: "Metadata only", private: "Your tags (private)" };
+
 async function studyHtml(uid, note, others) {
   const r = await fetch(`/api/studies/${encodeURIComponent(uid)}`);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const s = await r.json();
-  const open = s.access === "public_download";
   const restricted = s.redistributable === false;
   return `<div class="popup"><h3>${esc(s.title)}</h3>
       ${note ? `<p class="note">${esc(note)}</p>` : ""}<dl>
       <dt>Source</dt><dd>${esc(s.source)}</dd>
-      <dt>Access</dt><dd>${open ? "Data downloadable" : "Metadata only"}</dd>
+      <dt>Access</dt><dd>${esc(ACCESS[s.access] || s.access)}</dd>
       <dt>Species</dt><dd>${esc((s.taxa || []).join(", "))}</dd>
       <dt>Dates</dt><dd>${esc((s.time_start || "").slice(0, 10))} to ${esc((s.time_end || "").slice(0, 10))}</dd>
       <dt>Contact</dt><dd>${esc(s.contact)}</dd>
@@ -166,11 +191,11 @@ let latest = 0; // bumped on every render, so only the newest request may fill t
 
 // Fill a popup with one study. Other studies under the click become links that swap into the same popup,
 // and the study being replaced becomes a link in turn. The note (the clicked track or receiver) belongs to
-// noteUid's study and is shown only while that study is in the popup.
+// noteUid's study and is shown only while that study is in the popup. The note may be a promise (teamNote).
 async function render(p, uid, note, others, noteUid = uid) {
   const ticket = ++latest;
   try {
-    const html = await studyHtml(uid, uid === noteUid ? note : "", others);
+    const html = await studyHtml(uid, uid === noteUid ? await note : "", others);
     // A newer click or "Also here" link started another fetch while this one ran; let that one win.
     if (popup !== p || ticket !== latest) return;
     p.setHTML(html);
@@ -197,7 +222,7 @@ map.on("click", (e) => {
   if (features.length) {
     const p = features[0].properties;
     const others = studies.filter((o) => o.uid !== p.study_uid).map((o) => ({ uid: o.uid, title: o.title }));
-    showStudy(p.study_uid, e.lngLat, featureNote(p), others);
+    showStudy(p.study_uid, e.lngLat, p.source === "team" ? teamNote(p) : featureNote(p), others);
   } else if (studies.length) {
     showStudy(studies[0].uid, e.lngLat, "", studies.slice(1).map((o) => ({ uid: o.uid, title: o.title })));
   }

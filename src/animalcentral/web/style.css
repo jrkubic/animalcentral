@@ -16,6 +16,7 @@ select, input[type=number] { font: inherit; padding: 4px 6px; color: var(--ink);
           border-radius: 4px; text-decoration: none; }
 .sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .sw.movebank { background: #c2410c; } .sw.atn { background: #0369a1; } .sw.obis_otn { background: #15803d; }
+.sw.team { background: #be185d; }
 #map { height: 100%; }
 .popup h3 { margin: 0 0 4px; font-size: 14px; }
 .popup dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 12px; }

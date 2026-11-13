@@ -210,6 +210,35 @@ def export(
                              headers={"Content-Disposition": 'attachment; filename="animalcentral-export.csv"'})
 
 
+# What a track popup shows about one deployment: the animal, the tag and its vendor, the deployment window, and the
+# fixes loaded. Times are UTC ISO strings whatever the session's time zone.
+DEPLOYMENT_SQL = """
+select d.uid, i.study_uid, t.source, i.source_individual_id as animal, i.scientific_name as species,
+       t.source_tag_id as tag, t.manufacturer as vendor, t.sensor_type,
+       {on} as deploy_on, {off} as deploy_off, f.n_events, {first} as first_fix, {last} as last_fix
+from canonical.deployment d
+join canonical.individual i on i.uid = d.individual_uid
+join canonical.tag t on t.uid = d.tag_uid
+left join lateral (select count(*) as n_events, min(ts) as t0, max(ts) as t1
+                   from canonical.event e where e.deployment_uid = d.uid) f on true
+where d.uid = %(uid)s
+"""
+
+
+def _utc_iso(column: str) -> str:
+    return f"""to_char({column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')"""
+
+
+@app.get("/api/deployments/{uid:path}")
+def deployment(uid: str, conn=Depends(get_conn)):
+    sql = DEPLOYMENT_SQL.format(on=_utc_iso("d.deploy_on"), off=_utc_iso("d.deploy_off"), first=_utc_iso("f.t0"),
+                                last=_utc_iso("f.t1"))
+    row = conn.execute(sql, {"uid": uid}).fetchone()
+    if row is None:
+        raise HTTPException(404, f"No deployment with uid {uid}")
+    return row
+
+
 @app.get("/api/runs")
 def runs(conn=Depends(get_conn)):
     errors = conn.execute(
