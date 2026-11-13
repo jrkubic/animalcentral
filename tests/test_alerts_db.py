@@ -267,7 +267,7 @@ def test_a_failed_webhook_leaves_the_transition_for_the_next_cycle(db, make_team
     for _ in range(2):  # the try and its one retry
         httpx_mock.add_response(url=HOOK, method="POST", status_code=503)
     sent, error = alerts.notify(db, team, [webhook()])
-    assert sent == 0 and error == "webhook https://hooks.example.org/…: HTTP 503"
+    assert sent == 0 and error == "webhook https://hooks.example.org/...: HTTP 503"
     assert "s3cr3t" not in error  # a webhook URL's path is often its secret
     # the closing waits behind the opening; both are sent, in order, once the receiver is back
     assert [t["transition"] for t in alerts.pending(db, team)] == ["opened", "closed"]
@@ -286,7 +286,7 @@ def test_a_webhook_that_cannot_be_reached_is_a_failure_too(db, make_team, httpx_
     httpx_mock.add_exception(httpx.ConnectError("refused"), url=HOOK)
     httpx_mock.add_exception(httpx.ConnectError("refused"), url=HOOK)
     sent, error = alerts.notify(db, team, [webhook()])
-    assert sent == 0 and error.startswith("webhook https://hooks.example.org/…: no answer") and "s3cr3t" not in error
+    assert sent == 0 and error.startswith("webhook https://hooks.example.org/...: no answer") and "s3cr3t" not in error
     assert len(alerts.pending(db, team)) == 1
 
 

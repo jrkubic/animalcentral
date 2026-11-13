@@ -329,6 +329,13 @@ def transitions(conn: psycopg.Connection, team: Team, changes: list[tuple[int, s
     return [_transition(rows[i], event, team) for i, event in changes if i in rows]
 
 
+def open_alerts(conn: psycopg.Connection, team: Team) -> list[dict[str, Any]]:
+    """The team's open alerts, oldest first, in the transition shape."""
+    rows = conn.execute("select * from ops.alert where study_uid = %s and closed_at is null order by opened_at, id",
+                        (f"team:{team.id}",)).fetchall()
+    return [_transition(r, "open", team) for r in rows]
+
+
 PENDING_SQL = """
 select * from ops.alert
 where study_uid = %s and (notified_open_at is null or (closed_at is not null and notified_close_at is null))
@@ -376,7 +383,7 @@ class WebhookNotifier:
         self.url = url
         self.http = http or Http(retries=2, timeout=15)  # at most 3 tries, ~3 s of backoff, per transition
         parts = urlsplit(url)
-        self.shown = f"{parts.scheme}://{parts.netloc}/…"
+        self.shown = f"{parts.scheme}://{parts.netloc}/..."
 
     def send(self, transition: dict[str, Any]) -> None:
         try:
@@ -425,9 +432,9 @@ def notify(conn: psycopg.Connection, team: Team, to: list[Notifier]) -> tuple[in
 
 
 def run_live(conn: psycopg.Connection, team: Team, now: datetime | None = None, env: dict[str, str] | None = None,
-             echo: Callable[[str], Any] = print) -> int:
-    """A live run (watch's alerts step, `alerts --notify`): evaluate, then send what is pending. Returns the number
-    of transitions; raises AlertError if any could not be sent (they are sent on the next live run)."""
+             echo: Callable[[str], Any] = print) -> list[dict[str, Any]]:
+    """A live run (watch's alerts step, `alerts --notify`): evaluate, then send what is pending. Returns the
+    transitions; raises AlertError if any could not be sent (they are sent on the next live run)."""
     found = evaluate(conn, team, now, live=True)
     to = notifiers(team, env, echo)
     try:
@@ -439,4 +446,4 @@ def run_live(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
                 close()
     if error:
         raise AlertError(f"{sent} of {waiting} transitions sent; the rest are sent next time: {error}")
-    return len(found)
+    return found
