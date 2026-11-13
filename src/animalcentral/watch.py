@@ -173,14 +173,16 @@ def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle
 
     def pull_and_import(run_id: int) -> tuple[int, int, str | None]:
         client = feed.make()
-        pull = client.pull(get_cursor(conn, SOURCE, feed.cursor_key), now)
+        cursor = get_cursor(conn, SOURCE, feed.cursor_key)
+        conn.commit()  # no transaction stays open (holding a snapshot and a backend) while the vendor answers
+        pull = client.pull(cursor, now)
         results = import_inputs(conn, team, pull.inputs, run_id, vendor=pull.vendor) if pull.inputs else []
         unreadable = [r for r in results if r.error and not r.ignored]
         # Only now, after the import has committed; a target that failed, or whose data could not be read, keeps
         # its old value, so it is asked for again next cycle.
-        cursor = pull.cursor_after({r.name for r in unreadable})
-        if cursor is not None:
-            set_cursor(conn, SOURCE, feed.cursor_key, cursor)
+        advanced = pull.cursor_after({r.name for r in unreadable})
+        if advanced is not None:
+            set_cursor(conn, SOURCE, feed.cursor_key, advanced)
             conn.commit()
         used = [r for r in results if not r.ignored]
         result.files, result.fixes = len(used), sum(r.fixes for r in used)
@@ -193,8 +195,7 @@ def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle
         if problems:  # the run fails and lists them; what the other targets brought is stored
             raise FeedError(f"{len(problems)} failed ({'; '.join(problems)}); imported {result.fixes} fixes "
                             f"({result.new} new) from the rest")
-        return result.fixes, result.unresolved, "; ".join([f"new={result.new}"] + ([result.message] if result.message
-                                                                                   else []))
+        return result.fixes, result.unresolved, "; ".join(filter(None, [f"new={result.new}", result.message]))
 
     error = _record(conn, f"feed:{feed.vendor}", pull_and_import, cycle)
     result.ok = error is None

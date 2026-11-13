@@ -425,3 +425,16 @@ def test_once_with_the_database_down_exits_1_without_a_traceback(run, tmp_path, 
     result = run(DEMO / "team.toml", "--replay", DEMO, "--once")
     assert result.exit_code == 1 and "database unavailable" in result.output
     assert result.exception is None or isinstance(result.exception, SystemExit)
+
+
+@pytest.mark.db
+def test_no_transaction_is_left_open_while_a_feed_talks_to_its_vendor(db, team):
+    from psycopg.pq import TransactionStatus
+    seen = []
+
+    class Watching(Fake):
+        def pull(self, cursor, now):
+            seen.append(db.info.transaction_status)
+            return super().pull(cursor, now)
+    cycle(db, team, Watching("lotek"))
+    assert seen == [TransactionStatus.IDLE]
