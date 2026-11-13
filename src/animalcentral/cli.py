@@ -297,9 +297,8 @@ def watch(
     main = threading.current_thread() is threading.main_thread()
     previous = signal.signal(signal.SIGINT, on_interrupt) if main else None
     try:
-        with connect() as conn:
-            failed = watch_loop.watch(conn, team_file, every=period, once=once, tiles_every=tiles_period,
-                                      replay=replay, stop=stop, echo=typer.echo)
+        failed = watch_loop.watch(connect, team_file, every=period, once=once, tiles_every=tiles_period,
+                                  replay=replay, stop=stop, echo=typer.echo)
     except KeyboardInterrupt:
         typer.echo("stopped", err=True)
         raise typer.Exit(130)

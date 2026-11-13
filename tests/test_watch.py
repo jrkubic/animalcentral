@@ -223,7 +223,8 @@ def test_stop_ends_the_loop_between_cycles(db, team, tmp_path, monkeypatch):
         naps.append(seconds)
         if len(naps) == 2:
             stop.set()  # what Ctrl-C does
-    failed = watch.watch(db, tmp_path / "team.toml", every=timedelta(seconds=900), once=False, tiles_every=HOUR,
+    failed = watch.watch(lambda: _NoClose(db), tmp_path / "team.toml", every=timedelta(seconds=900), once=False,
+                         tiles_every=HOUR,
                          stop=stop, clock=lambda: next(clock), sleep=nap, echo=lambda s: None)
     assert failed is False and len(cycles) == 1 and naps == [1.0, 1.0]
 
@@ -343,3 +344,35 @@ def test_warnings_go_to_the_log_the_run_message_and_the_summary(db, team, caplog
     assert not result.failed
     assert "lotek: 45001: a fix is dated 2031-01-01T00:00:00Z, in the future" in caplog.text
     assert "a fix is dated 2031" in runs(db, "feed:lotek")[0]["message"] and "a fix is dated 2031" in lines[0]
+
+
+class FakeHttp:
+    made = []
+
+    def __init__(self):
+        self.closed = False
+        self.redact = None
+        FakeHttp.made.append(self)
+
+    def close(self):
+        self.closed = True
+
+
+def test_each_vendor_gets_one_http_client_for_the_whole_watch(team, monkeypatch):
+    FakeHttp.made = []
+    monkeypatch.setattr(watch, "make_http", FakeHttp)
+    https = {}
+    env = {"LOTEK_USER": "u", "LOTEK_PASSWORD": "p"}
+    for _ in range(3):  # three cycles
+        watch.live_feeds(team, https, env)[0].make()
+    assert len(FakeHttp.made) == 1 and https == {"lotek": FakeHttp.made[0]}
+
+
+@pytest.mark.db
+def test_http_clients_are_closed_when_watch_ends(db, team, tmp_path, monkeypatch):
+    FakeHttp.made = []
+    monkeypatch.setattr(watch, "make_http", FakeHttp)
+    monkeypatch.delenv("LOTEK_USER", raising=False)
+    watch.watch(lambda: _NoClose(db), tmp_path / "team.toml", every=HOUR, once=True, tiles_every=HOUR,
+                echo=lambda s: None)
+    assert FakeHttp.made and all(h.closed for h in FakeHttp.made)

@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, ContextManager, Protocol
 
 import psycopg
 
@@ -94,8 +94,13 @@ POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int]] = []
 
 def live_feeds(team: Team, https: dict[str, Http], env: dict[str, str] | None = None) -> list[Feed]:
     """A Feed per [feeds.<vendor>] table. Http clients are kept across cycles (`https`), with their throttling."""
+    def http(vendor: str) -> Http:
+        if vendor not in https:  # once per vendor for the whole watch; watch closes them when it ends
+            https[vendor] = make_http()
+        return https[vendor]
+
     def make(vendor: str) -> Callable[[], Puller]:
-        return lambda: CLIENTS[vendor](team, team.feeds[vendor], https.setdefault(vendor, make_http()), env)
+        return lambda: CLIENTS[vendor](team, team.feeds[vendor], http(vendor), env)
     return [Feed(v, f"feed:{team.id}:{v}", make(v)) for v in team.feeds]
 
 
@@ -273,31 +278,37 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def watch(conn: psycopg.Connection, team_file: Path, *, every: timedelta, once: bool, tiles_every: timedelta,
-          replay: Path | None = None, stop: threading.Event | None = None, clock: Callable[[], datetime] = utcnow,
-          sleep: Callable[[float], None] = time.sleep, echo: Callable[[str], Any] = print,
-          env: dict[str, str] | None = None) -> bool:
+def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: Path, *, every: timedelta,
+          once: bool, tiles_every: timedelta, replay: Path | None = None, stop: threading.Event | None = None,
+          clock: Callable[[], datetime] = utcnow, sleep: Callable[[float], None] = time.sleep,
+          echo: Callable[[str], Any] = print, env: dict[str, str] | None = None) -> bool:
     """Run cycles until `stop` is set (between cycles), or one with `once`. The team file is read again each
-    cycle, so edits take effect without a restart. Returns whether the last cycle had a failure."""
+    cycle, so edits take effect without a restart, and each cycle opens its own connection (`connect`), so none
+    sits idle between cycles. Returns whether the last cycle had a failure."""
     stop = stop or threading.Event()
     https: dict[str, Http] = {}
-    while True:
-        started = clock()
-        try:
-            team = load_team(team_file)
-            feeds = replay_feeds(team, replay) if replay else live_feeds(team, https, env)
-        except (ValueError, OSError) as exc:  # TeamError is a ValueError
-            echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {team_file}: {exc}")
-            failed = True
-        else:
-            failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
-        if once:
-            return failed
-        if stop.is_set():
-            return False
-        wake = started + every
-        echo(f"next cycle at {wake:%H:%M:%S} UTC (Ctrl-C to stop)")
-        while not stop.is_set() and (left := (wake - clock()).total_seconds()) > 0:
-            sleep(min(left, 1.0))  # short naps, so Ctrl-C (which sets stop) is seen within a second
-        if stop.is_set():
-            return False
+    try:
+        while True:
+            started = clock()
+            try:
+                team = load_team(team_file)
+                feeds = replay_feeds(team, replay) if replay else live_feeds(team, https, env)
+            except (ValueError, OSError) as exc:  # TeamError is a ValueError
+                echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {team_file}: {exc}")
+                failed = True
+            else:
+                with connect() as conn:
+                    failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
+            if once:
+                return failed
+            if stop.is_set():
+                return False
+            wake = started + every
+            echo(f"next cycle at {wake:%H:%M:%S} UTC (Ctrl-C to stop)")
+            while not stop.is_set() and (left := (wake - clock()).total_seconds()) > 0:
+                sleep(min(left, 1.0))  # short naps, so Ctrl-C (which sets stop) is seen within a second
+            if stop.is_set():
+                return False
+    finally:
+        for client in https.values():
+            client.close()

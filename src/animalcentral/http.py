@@ -43,6 +43,9 @@ class Http:
         self._sleep = sleep
         self._last: float | None = None
 
+    def close(self) -> None:
+        self._client.close()
+
     def get(self, url: str, params: dict[str, Any] | None = None, headers: dict[str, str] | None = None
             ) -> httpx.Response:
         return self.request("GET", url, params=params, headers=headers)
