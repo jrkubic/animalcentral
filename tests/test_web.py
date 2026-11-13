@@ -31,6 +31,10 @@ TILE_PROPS = {
                             "t_start", "t_end"},
     "event_density": {"source", "scientific_name", "t_start", "t_end", "n"},
 }
+# What the page reads from the alert features it builds from /api/alerts (alertFeatures), and from /api/alert-areas
+# (tests/test_alerts_api.py checks the API gives exactly these).
+ALERT_PROPS = {"id", "severity", "closed"}
+AREA_PROPS = {"study_uid", "rule_id", "name", "area_name", "on", "severity", "label"}
 
 
 def test_page_and_static_files_are_served():
@@ -83,7 +87,38 @@ def test_martin_tile_cache_is_off():
 def test_page_reads_the_properties_the_tiles_carry():
     js = (WEB_DIR / "app.js").read_text()
     used = set(re.findall(r'\["get", "(\w+)"\]', js)) | set(re.findall(r"properties\.(\w+)", js))
-    assert used <= set().union(*TILE_PROPS.values()), used - set().union(*TILE_PROPS.values())
+    known = set().union(*TILE_PROPS.values(), ALERT_PROPS, AREA_PROPS)
+    assert used <= known, used - known
+
+
+def function_body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    return js[start:js.index("\n}\n", start)]
+
+
+def test_alert_features_carry_what_the_rings_read():
+    body = function_body((WEB_DIR / "app.js").read_text(), "alertFeatures")
+    props = re.search(r"properties: \{(.*?)\}", body).group(1)
+    assert set(re.findall(r"(\w+):", props)) == ALERT_PROPS
+
+
+def test_alert_html_escapes_every_value():
+    js = (WEB_DIR / "app.js").read_text()
+    for name in ("alertItem", "alertHtml"):
+        returned = function_body(js, name).split("return ", 1)[1]
+        values = re.findall(r"\$\{(.*?)\}", returned)
+        assert values and all(v.startswith("esc(") for v in values), (name, values)
+    assert "esc(f.properties.area_name || f.properties.name)" in js  # area labels
+
+
+def test_page_has_the_alert_panel_and_layers():
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    js = (WEB_DIR / "app.js").read_text()
+    assert '<section id="alerts" hidden>' in html and "<h2>Alerts</h2>" in html and "<details>" in html
+    assert '"/api/alerts?status=all"' in js and '"/api/alert-areas"' in js
+    assert 'id: "alert-rings", type: "circle"' in js and '"line-dasharray": [4, 3]' in js
+    assert re.search(r'critical: "#dc2626", warning: "#d97706"', js)  # red ring for critical, amber for warning
+    assert "#alert=" in js and 'addEventListener("hashchange", focusHash)' in js  # notification links open the alert
 
 
 def mvt_has(tile: bytes, layer: str, keys: set[str]) -> bool:

@@ -6,6 +6,12 @@ const COLOR = ["match", ["get", "source"], "movebank", "#c2410c", "atn", "#0369a
 const NO_END = 4102444800; // 2100-01-01, for studies with no end date
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Alerts come from the API (/api/alerts, /api/alert-areas), not the tiles: there are few, and they change each cycle.
+const SEVERITY = { critical: "#dc2626", warning: "#d97706", info: "#2563eb" };
+const RECENT_CLOSED = 20; // closed alerts drawn faintly: the most recently closed ones
+const ALERTS_EVERY_MS = 5 * 60 * 1000; // watch runs a cycle every 15 min by default
+let alertRows = []; // newest first
+const areaLabels = []; // HTML markers: the base style has no glyphs for symbol labels
 
 const map = new maplibregl.Map({
   container: "map",
@@ -89,7 +95,17 @@ function apply() {
   for (const [id, kind, base] of LAYERS) {
     map.setFilter(id, base ? ["all", base, expression(kind, f)] : expression(kind, f));
   }
+  applyAlerts(f);
   updateExport();
+}
+
+// Alerts belong to your tags: shown while the filters let your tags through.
+function applyAlerts(f) {
+  const on = pointSources(f).includes("team");
+  for (const id of ["alert-areas", "alert-rings"]) {
+    if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+  }
+  areaLabels.forEach((m) => { m.getElement().style.display = on ? "" : "none"; });
 }
 
 const wrapLon = (x) => ((((x + 180) % 360) + 360) % 360) - 180;
@@ -189,6 +205,88 @@ async function studyHtml(uid, note, others) {
         `<a href="#" data-uid="${esc(o.uid)}">${esc(o.title)}</a>`).join(", ")}</p>` : ""}</div>`;
 }
 
+const fmtTs = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "");
+
+// Open alerts, then the most recently closed ones (faint); an alert for a tag that never reported has no position.
+function alertFeatures() {
+  const closed = alertRows.filter((a) => a.closed_at).sort((a, b) => b.closed_at.localeCompare(a.closed_at));
+  const shown = alertRows.filter((a) => !a.closed_at).concat(closed.slice(0, RECENT_CLOSED)).filter((a) => a.lon !== null);
+  return { type: "FeatureCollection", features: shown.map((a) => ({ type: "Feature",
+    geometry: { type: "Point", coordinates: [a.lon, a.lat] },
+    properties: { id: a.id, severity: a.severity, closed: a.closed_at !== null } })) };
+}
+
+function alertItem(a) {
+  const when = a.closed_at ? `${fmtTs(a.opened_at)} to ${fmtTs(a.closed_at)}` : `since ${fmtTs(a.opened_at)}`;
+  return `<li><a href="#alert=${esc(a.id)}" data-alert="${esc(a.id)}" class="sev-${esc(a.severity)}">` +
+    `<b>${esc(a.animal)}</b> ${esc(a.kind)}: ${esc(a.rule_name)}<span class="when">${esc(when)}</span></a></li>`;
+}
+
+function alertHtml(a) {
+  const closed = a.closed_at ? `${fmtTs(a.closed_at)} (${a.close_reason})` : "still open";
+  const fix = a.fix_ts ? `${fmtTs(a.fix_ts)} at ${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}` : "none: the tag never reported";
+  return `<div class="popup"><h3>${esc(a.animal)}: ${esc(a.rule_name)}</h3>
+      <p class="note">${esc(a.message)}</p><dl>
+      <dt>Alert</dt><dd>${esc(a.kind)}, ${esc(a.severity)}</dd>
+      <dt>Species</dt><dd>${esc(a.species)}</dd>
+      <dt>Tag</dt><dd>${esc(a.vendor)} ${esc(a.tag)}</dd>
+      <dt>Opened</dt><dd>${esc(fmtTs(a.opened_at))}</dd>
+      <dt>Closed</dt><dd>${esc(closed)}</dd>
+      <dt>Fix</dt><dd>${esc(fix)}</dd></dl></div>`;
+}
+
+function renderAlerts() {
+  const open = alertRows.filter((a) => !a.closed_at);
+  const closed = alertRows.filter((a) => a.closed_at);
+  $("alerts").hidden = !alertRows.length;
+  $("alert_list").innerHTML = open.map(alertItem).join("");
+  $("alert_none").hidden = open.length > 0;
+  $("closed_count").textContent = `Closed (${closed.length})`;
+  $("closed_list").innerHTML = closed.map(alertItem).join("");
+  document.querySelectorAll("#alerts a[data-alert]").forEach((link) => link.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    history.replaceState(null, "", `#alert=${link.dataset.alert}`);
+    showAlert(Number(link.dataset.alert), true);
+  }));
+  map.getSource("alerts")?.setData(alertFeatures());
+}
+
+async function loadAlerts() {
+  try {
+    const r = await fetch("/api/alerts?status=all");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    alertRows = await r.json();
+  } catch (err) {
+    console.error("could not load alerts", err);
+    return;
+  }
+  renderAlerts();
+}
+
+async function loadAlertAreas() {
+  try {
+    const r = await fetch("/api/alert-areas");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const areas = await r.json();
+    map.getSource("alert-areas").setData(areas);
+    for (const f of areas.features) {
+      const el = document.createElement("div");
+      el.className = "area-label";
+      el.innerHTML = esc(f.properties.area_name || f.properties.name);
+      areaLabels.push(new maplibregl.Marker({ element: el }).setLngLat(f.properties.label).addTo(map));
+    }
+    applyAlerts(filters());
+  } catch (err) {
+    console.error("could not load alert areas", err);
+  }
+}
+
+// `#alert=<id>` (the link in a notification) opens that alert.
+function focusHash() {
+  const m = location.hash.match(/^#alert=(\d+)$/);
+  if (m) showAlert(Number(m[1]), true);
+}
+
 let popup = null;
 let latest = 0; // bumped on every render, so only the newest request may fill the popup
 
@@ -213,6 +311,15 @@ async function render(p, uid, note, others, noteUid = uid) {
   }
 }
 
+function showAlert(id, fly = false) {
+  const a = alertRows.find((r) => r.id === id);
+  if (!a) return;
+  const at = a.lon === null ? map.getCenter() : [a.lon, a.lat];
+  if (fly && a.lon !== null) map.flyTo({ center: at, zoom: Math.max(map.getZoom(), 9) });
+  popup?.remove();
+  popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(at).setHTML(alertHtml(a)).addTo(map);
+}
+
 function showStudy(uid, lngLat, note = "", others = []) {
   popup?.remove();
   popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(lngLat).setHTML("Loading...").addTo(map);
@@ -221,6 +328,11 @@ function showStudy(uid, lngLat, note = "", others = []) {
 
 // One click handler for every layer: tracks and receivers first, otherwise all footprints under the cursor.
 map.on("click", (e) => {
+  const ring = map.getLayer("alert-rings") && map.queryRenderedFeatures(hitBox(e.point), { layers: ["alert-rings"] })[0];
+  if (ring) {
+    showAlert(ring.properties.id);
+    return;
+  }
   const { features, studies } = hits(e.point);
   if (features.length) {
     const p = features[0].properties;
@@ -235,7 +347,7 @@ map.on("mousemove", (e) => {
   // Cheaper than hits(): stop at the first layer group that has something under the cursor.
   const box = hitBox(e.point);
   const any = (layers) => map.queryRenderedFeatures(box, { layers }).length > 0;
-  map.getCanvas().style.cursor = any(FEATURE_LAYERS) || any(STUDY_LAYERS) ? "pointer" : "";
+  map.getCanvas().style.cursor = any(["alert-rings", ...FEATURE_LAYERS]) || any(STUDY_LAYERS) ? "pointer" : "";
 });
 
 map.on("load", async () => {
@@ -280,11 +392,25 @@ map.on("load", async () => {
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
+  // Alert areas as dashed outlines, alerts as rings on top of everything: red critical, amber warning, blue info.
+  map.addSource("alert-areas", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+  map.addLayer({ id: "alert-areas", type: "line", source: "alert-areas",
+    paint: { "line-color": "#7c2d12", "line-width": 1.5, "line-dasharray": [4, 3] } });
+  map.addSource("alerts", { type: "geojson", data: alertFeatures() });
+  map.addLayer({ id: "alert-rings", type: "circle", source: "alerts",
+    paint: { "circle-radius": 9, "circle-color": "rgba(0, 0, 0, 0)", "circle-stroke-width": 3,
+             "circle-stroke-color": ["match", ["get", "severity"], "critical", SEVERITY.critical,
+                                     "warning", SEVERITY.warning, SEVERITY.info],
+             "circle-stroke-opacity": ["case", ["get", "closed"], 0.3, 1] } });
   document.querySelectorAll("#panel select, #panel input:not(#density)").forEach((el) => el.addEventListener("change", apply));
   $("density").addEventListener("change", applyDensity);
   applyDensity();
   map.on("moveend", updateExport);
   apply();
+  loadAlertAreas();
+  loadAlerts().then(focusHash);
+  window.addEventListener("hashchange", focusHash);
+  setInterval(loadAlerts, ALERTS_EVERY_MS);
   try {
     const species = await (await fetch("/api/species")).json();
     for (const name of species) $("species").add(new Option(name, name));

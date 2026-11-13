@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from animalcentral import alerts
 from animalcentral.api import app, get_conn
 from tests.test_alerts_db import BOX, QUIET, T0, WEA, H, dep_uid, make_team, seed  # noqa: F401 - make_team: fixture
+from tests.test_web import AREA_PROPS
 
 
 @pytest.fixture
@@ -64,5 +65,6 @@ def test_alert_areas_are_geojson(client):
     assert area["properties"] == {"study_uid": "team:alert-team", "rule_id": "wea", "name": "wea",
                                   "area_name": "The box", "on": "enter", "severity": "critical",
                                   "label": [-74.5, 35.5]}
+    assert set(area["properties"]) == AREA_PROPS  # what the page reads
     assert c.get("/api/alert-areas", params={"study": "team:other"}).json()["features"] == []
     assert BOX.startswith("POLYGON((-75 35")

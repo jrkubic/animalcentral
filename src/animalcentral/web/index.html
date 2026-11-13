@@ -11,6 +11,15 @@
   <aside id="panel">
     <h1>animalcentral</h1>
     <p class="sub">What is tracked here, across Movebank, ATN, OTN and your own tags.</p>
+    <section id="alerts" hidden>
+      <h2>Alerts</h2>
+      <ul id="alert_list"></ul>
+      <p id="alert_none" class="sub">No open alerts.</p>
+      <details>
+        <summary id="closed_count">Closed</summary>
+        <ul id="closed_list"></ul>
+      </details>
+    </section>
     <label>Species <select id="species"><option value="">All species</option></select></label>
     <fieldset>
       <legend>Sources</legend>
@@ -37,6 +46,8 @@
       Purple haze: how many fixes were recorded there (zoomed out; tracks take over from zoom 9 to 10.5, or untick the box above to see tracks at every zoom).
       Lines: tracks (light-level geolocator fixes, accurate only to ~150 km, are in the CSV but not drawn). Dots: acoustic receivers that detected animals.
       Magenta: your own tags (<code>animalcentral import</code>), private to this machine and always drawn as tracks.
+      Rings: open alerts on your tags (red critical, amber warning, blue info; faint: recently closed). Dashed
+      outlines: your alert areas.
       Studies whose license restricts redistribution are left out of the CSV.</p>
   </aside>
   <div id="map"></div>
