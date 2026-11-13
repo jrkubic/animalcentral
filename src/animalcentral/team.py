@@ -1,13 +1,13 @@
 """A team's project file: one study and the deployments of its own tags (design §2).
 
-Only [study] and [[deployment]] are read here. Other top-level tables ([[alert]], [feeds.*]) belong to later
-features and are ignored.
+[study], [[deployment]] and [feeds.<vendor>] are read here. [[alert]] belongs to a later feature and is ignored.
+A feed table names the environment variables that hold its credentials, never the credentials themselves.
 """
 from __future__ import annotations
 
 import re
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any, Iterable
@@ -19,6 +19,14 @@ VENDORS = {"wildlife_computers": "Wildlife Computers", "lotek": "Lotek", "argos"
 STUDY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # it goes into uids and keys that use ':' as a separator
 STUDY_FIELDS = ("id", "title", "contact", "license")
 DEPLOYMENT_FIELDS = ("tag", "vendor", "animal", "species", "deploy_on")
+# What each [feeds.<vendor>] table takes: setting -> required. `*_env` settings name environment variables.
+FEED_SETTINGS = {
+    "wildlife_computers": {"access_key_env": True, "secret_key_env": True},
+    "lotek": {"username_env": True, "password_env": True},
+    "argos": {"username_env": True, "password_env": True, "program": False},  # no program: one call per platform
+    "kineis": {"username_env": True, "password_env": True},
+}
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class TeamError(ValueError):
@@ -48,6 +56,7 @@ class Deployment:
 class Team:
     study: dict[str, Any]
     deployments: list[Deployment]
+    feeds: dict[str, dict[str, str]] = field(default_factory=dict)  # vendor -> settings, from [feeds.<vendor>]
 
     def __post_init__(self) -> None:
         self._by_tag: dict[tuple[str, str], list[Deployment]] = {}
@@ -141,6 +150,45 @@ def _check_overlaps(deployments: list[Deployment]) -> None:
                                 f"{iso_z(b.deploy_on)}")
 
 
+def _feeds(tables: Any) -> dict[str, dict[str, str]]:
+    """Validated [feeds.<vendor>] tables. Values are never echoed in errors: a secret pasted where a variable name
+    belongs must not end up in a log."""
+    if tables is None:
+        return {}
+    if not isinstance(tables, dict) or not all(isinstance(t, dict) for t in tables.values()):
+        raise TeamError("feeds must be [feeds.<vendor>] tables")
+    feeds = {}
+    for vendor, table in tables.items():
+        where = f"[feeds.{vendor}]"
+        if vendor not in FEED_SETTINGS:
+            raise TeamError(f"{where}: unknown vendor (one of {', '.join(FEED_SETTINGS)})")
+        settings = FEED_SETTINGS[vendor]
+        for name in table:
+            if name not in settings:
+                raise TeamError(f"{where}: unknown setting {name} (expected {', '.join(settings)}; credentials go "
+                                "in environment variables named by the *_env settings)")
+        feed = {}
+        for name, required in settings.items():
+            value = table.get(name)
+            if value is None:
+                if required:
+                    raise TeamError(f"{where}: missing {name}")
+                continue
+            if name.endswith("_env"):
+                if not isinstance(value, str):
+                    raise TeamError(f"{where}: {name} must be the name of an environment variable")
+                if not ENV_NAME.match(value):
+                    raise TeamError(f"{where}: {name} must name an environment variable (letters, digits and _), "
+                                    "not hold the value itself")
+                feed[name] = value
+            elif name == "program":
+                if isinstance(value, bool) or not str(value).strip().isdigit():
+                    raise TeamError(f"{where}: program must be a number (the Argos program number)")
+                feed[name] = str(value).strip()
+        feeds[vendor] = feed
+    return feeds
+
+
 def load_team(path: str | Path) -> Team:
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -152,4 +200,4 @@ def load_team(path: str | Path) -> Team:
         raise TeamError("deployments must be [[deployment]] tables")
     deployments = [_deployment(t, n) for n, t in enumerate(tables, start=1)]
     _check_overlaps(deployments)
-    return Team(study, deployments)
+    return Team(study, deployments, _feeds(data.get("feeds")))

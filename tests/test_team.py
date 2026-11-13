@@ -32,6 +32,7 @@ kind = "geofence"
 
 [feeds.wildlife_computers]
 access_key_env = "WC_ACCESS_KEY"
+secret_key_env = "WC_SECRET_KEY"
 """
 
 
@@ -124,3 +125,69 @@ def test_missing_study_table_and_bad_toml(tmp_path):
         load_team(write(tmp_path, "[study\n"))
     with pytest.raises(TeamError, match="redistributable"):
         load_team(write(tmp_path, GOOD.replace('license = "private"', 'license = "private"\nredistributable = "yes"')))
+
+
+FEEDS = """
+[feeds.lotek]
+username_env = "LOTEK_USER"
+password_env = "LOTEK_PASSWORD"
+
+[feeds.argos]
+username_env = "ARGOS_USER"
+password_env = "ARGOS_PASSWORD"
+program = 1234
+
+[feeds.kineis]
+username_env = "KINEIS_USER"
+password_env = "KINEIS_PASSWORD"
+"""
+
+
+def test_feeds_are_read(tmp_path):
+    team = load_team(write(tmp_path, GOOD + FEEDS))
+    assert team.feeds == {
+        "wildlife_computers": {"access_key_env": "WC_ACCESS_KEY", "secret_key_env": "WC_SECRET_KEY"},
+        "lotek": {"username_env": "LOTEK_USER", "password_env": "LOTEK_PASSWORD"},
+        "argos": {"username_env": "ARGOS_USER", "password_env": "ARGOS_PASSWORD", "program": "1234"},
+        "kineis": {"username_env": "KINEIS_USER", "password_env": "KINEIS_PASSWORD"},
+    }
+
+
+def test_no_feeds_is_fine(tmp_path):
+    text = GOOD[:GOOD.index("[feeds.wildlife_computers]")]
+    assert load_team(write(tmp_path, text)).feeds == {}
+
+
+@pytest.mark.parametrize("change, message", [
+    (('secret_key_env = "WC_SECRET_KEY"\n', ''),"[feeds.wildlife_computers]: missing secret_key_env"),
+    (('[feeds.kineis]', '[feeds.telonics]'), "[feeds.telonics]: unknown vendor"),
+    (('program = 1234', 'program = "12a"'), "[feeds.argos]: program must be a number"),
+    (('program = 1234', 'progam = 1234'), "[feeds.argos]: unknown setting progam"),
+    (('username_env = "LOTEK_USER"', 'username_env = 7'), "[feeds.lotek]: username_env must be"),
+])
+def test_feed_validation_errors_are_clear(tmp_path, change, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, (GOOD + FEEDS).replace(*change)))
+    assert message in str(exc.value)
+
+
+def test_a_secret_pasted_in_place_of_a_variable_name_is_rejected_without_echoing_it(tmp_path):
+    secret = "s3cr3t/Key+With=Symbols"
+    text = GOOD.replace('secret_key_env = "WC_SECRET_KEY"', f'secret_key_env = "{secret}"')
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, text))
+    assert "secret_key_env must name an environment variable" in str(exc.value)
+    assert secret not in str(exc.value)
+
+
+def test_secrets_themselves_are_not_allowed_in_the_file(tmp_path):
+    text = GOOD.replace('secret_key_env = "WC_SECRET_KEY"', 'secret_key_env = "WC_SECRET_KEY"\nsecret_key = "x"')
+    with pytest.raises(TeamError, match="unknown setting secret_key") as exc:
+        load_team(write(tmp_path, text))
+    assert "'x'" not in str(exc.value)
+
+
+def test_feeds_must_be_tables(tmp_path):
+    text = 'feeds = "lotek"\n' + GOOD[:GOOD.index("[feeds.wildlife_computers]")]
+    with pytest.raises(TeamError, match=r"\[feeds\.<vendor>\]"):
+        load_team(write(tmp_path, text))
