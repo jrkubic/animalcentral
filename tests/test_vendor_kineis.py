@@ -39,3 +39,10 @@ def test_pages_and_bare_lists_are_accepted():
     n = len(kineis.parse(TEXT).fixes)
     assert len(kineis.parse(json.dumps([page, {"contents": []}])).fixes) == n
     assert len(kineis.parse(json.dumps(page["contents"])).fixes) == n
+
+
+def test_a_revision_resent_with_a_later_acquisition_is_a_repeat_not_an_older_revision():
+    page = json.loads(TEXT)
+    again = dict(page["contents"][1], deviceMsgUid=1, dopplerAcqDatetime="2025-08-10T16:25:00.000Z")
+    out = kineis.parse(json.dumps({"contents": page["contents"] + [again]}))
+    assert out.skipped["older Doppler revision"] == 1 and out.skipped["repeated location"] == 2

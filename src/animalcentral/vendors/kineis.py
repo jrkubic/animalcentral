@@ -74,7 +74,8 @@ def parse(text: str) -> Parsed:
                               "satellite": (m.get("kineisMetadata") or {}).get("sat")}}
             key = (tag, loc_id)
             if key in doppler:
-                out.skip("older Doppler revision" if rank != doppler[key][0] else "repeated location")
+                same = rank[0] == doppler[key][0][0]  # the same revision, sent again with another message
+                out.skip("repeated location" if same else "older Doppler revision")
             if key not in doppler or rank > doppler[key][0]:
                 doppler[key] = (rank, fix)
         if m.get("gpsLocLat") is not None and m.get("gpsLocLon") is not None:
