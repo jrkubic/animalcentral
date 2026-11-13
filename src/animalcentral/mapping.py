@@ -6,7 +6,7 @@ from typing import Callable, Iterable
 import psycopg
 
 from animalcentral.canonical import write
-from animalcentral.mappers import atn, movebank, otn
+from animalcentral.mappers import atn, movebank, otn, team
 from animalcentral.mappers.common import Mapped
 
 Mapper = Callable[[str, dict], Mapped]
@@ -14,6 +14,7 @@ MAPPERS: dict[str, list[tuple[str, Mapper]]] = {
     "atn": [("dataset", atn.map_dataset), ("event", atn.map_event)],
     "obis_otn": [("dataset", otn.map_dataset), ("occurrence", otn.map_occurrence)],
     "movebank": [("study", movebank.map_study), ("event", movebank.map_event)],
+    "team": [("study", team.map_study), ("deployment", team.map_deployment), ("fix", team.map_fix)],
 }
 PAGE_SQL = (
     "select source_key, payload from raw.record where source = %s and kind = %s and source_key > %s "

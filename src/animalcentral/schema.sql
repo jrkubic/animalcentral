@@ -8,7 +8,7 @@ create schema if not exists tiles;
 create table if not exists ops.ingest_run (
   id bigserial primary key,
   source text not null,
-  step text not null,                      -- catalog | events | map | qc
+  step text not null,                      -- catalog | events | import | map | qc
   started_at timestamptz not null default now(),
   finished_at timestamptz,
   status text not null default 'running',  -- running | ok | failed
@@ -63,7 +63,7 @@ create table if not exists canonical.study (
   title text not null,
   contact text,
   license text,
-  access text not null check (access in ('public_download', 'metadata_only')),
+  access text not null check (access in ('public_download', 'metadata_only', 'private')),
   taxa text[] not null default '{}',
   time_start timestamptz,
   time_end timestamptz,
@@ -73,6 +73,11 @@ create table if not exists canonical.study (
   redistributable boolean not null default true,  -- false: owner's custom terms; excluded from export by default
   updated_at timestamptz not null default now()
 );
+-- 'private' (a team's own tags, phase 2) came after the table existed in live databases, where `create table if not
+-- exists` leaves the old check in place: swap it by name.
+alter table canonical.study drop constraint if exists study_access_check;
+alter table canonical.study add constraint study_access_check
+  check (access in ('public_download', 'metadata_only', 'private'));
 create table if not exists canonical.individual (
   uid text primary key,
   study_uid text not null references canonical.study(uid) on delete cascade,
