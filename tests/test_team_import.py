@@ -277,3 +277,16 @@ def test_two_teams_importing_the_same_rows_keep_their_own_records(db, run):
     assert by_study == {"fixture-team": 3, "other-team": 3}
     assert count(db, "canonical.event where study_uid = 'team:fixture-team'") == 3
     assert count(db, "canonical.event where study_uid = 'team:other-team'") == 3
+
+
+@pytest.mark.db
+def test_reimporting_a_file_from_another_path_changes_nothing(db, run, tmp_path):
+    run(FIXTURES / "lotek-webservice.csv")
+    before = db.execute("select source_key, xmin::text as x, payload->>'file' as f from raw.record order by 1").fetchall()
+    moved = tmp_path / "copy.csv"
+    shutil.copy(FIXTURES / "lotek-webservice.csv", moved)
+    result = run(moved)
+    assert "new=0" in result.output
+    # the record keeps the file that first brought it
+    assert db.execute("select source_key, xmin::text as x, payload->>'file' as f from raw.record order by 1"
+                      ).fetchall() == before

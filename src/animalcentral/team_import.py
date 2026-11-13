@@ -161,12 +161,11 @@ def write_catalog(conn: psycopg.Connection, team: Team, run_id: int | None) -> N
 
 
 def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, explicit: bool, run_id: int | None,
-                vendor: str | None = None, written: set[str] | None = None,
-                date_order: str | None = None) -> FileResult:
-    """Parse one file and store its fixes. `written` holds the keys earlier files of this import stored: a fix in
-    two files (a WC zip's un-numbered and solver-run Locations) is stored by the first only, so its `file` does not
-    flip on every re-import."""
-    result, written = FileResult(name), written if written is not None else set()
+                vendor: str | None = None, date_order: str | None = None) -> FileResult:
+    """Parse one file and store its fixes. A stored fix is only rewritten when the fix itself changed: `file` is not
+    compared, so the same rows from another path, or from a second file (a WC zip's un-numbered and solver-run
+    Locations), change nothing."""
+    result = FileResult(name)
     text = decode(data)
     result.vendor = vendor or detect(name, text)
     if result.vendor is None:
@@ -182,16 +181,11 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         return result
     records = {}
     for fix in parsed.fixes:
-        key = fix_key(team.id, result.vendor, fix)
-        if key in written:
-            parsed.skip("in an earlier file")
-            continue
         payload = _fix_payload(team, result.vendor, json_safe(fix), name)
         result.unresolved += payload["deployment"] is None
-        records[key] = payload
-    written.update(records)
+        records[fix_key(team.id, result.vendor, fix)] = payload
     result.rows, result.fixes, result.skipped = parsed.rows, len(records), parsed.skipped
-    result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id)
+    result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id, ignore=("file",))
     return result
 
 
@@ -211,7 +205,7 @@ def reresolve(conn: psycopg.Connection, team: Team, run_id: int | None) -> int:
             fresh = _fix_payload(team, p["vendor"], p["row"], p["file"])
             if fresh != p:
                 updates.append((r["source_key"], fresh))
-        changed += put_changed(conn, SOURCE, "fix", updates, run_id)
+        changed += put_changed(conn, SOURCE, "fix", updates, run_id, ignore=("file",))
 
 
 def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path], run_id: int | None,
@@ -219,13 +213,12 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
     """Write the study, deployments and every file's fixes; commit after each file."""
     write_catalog(conn, team, run_id)
     conn.commit()
-    results, written = [], set()
+    results = []
     for item in read_inputs(paths):
         if item.skip:
             results.append(FileResult(item.name, error=item.skip, ignored=True))
             continue
-        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, written,
-                                   date_order))
+        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, date_order))
         conn.commit()
     reresolve(conn, team, run_id)
     conn.commit()
