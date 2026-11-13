@@ -326,3 +326,20 @@ def test_a_partly_failed_pull_imports_what_succeeded_and_fails_the_run(db, team)
     run = runs(db, "feed:lotek")[0]
     assert run["status"] == "failed" and "device 45002: HTTP 404" in run["message"] and "3 fixes" in run["message"]
     assert "device 45002: HTTP 404" in lines[0]
+
+
+class Warned(Fake):
+    def pull(self, cursor, now):
+        pull = super().pull(cursor, now)
+        pull.warnings.append("45001: a fix is dated 2031-01-01T00:00:00Z, in the future")
+        return pull
+
+
+@pytest.mark.db
+def test_warnings_go_to_the_log_the_run_message_and_the_summary(db, team, caplog):
+    import logging
+    with caplog.at_level(logging.WARNING, logger="animalcentral.watch"):
+        result, lines = cycle(db, team, Warned("lotek"))
+    assert not result.failed
+    assert "lotek: 45001: a fix is dated 2031-01-01T00:00:00Z, in the future" in caplog.text
+    assert "a fix is dated 2031" in runs(db, "feed:lotek")[0]["message"] and "a fix is dated 2031" in lines[0]

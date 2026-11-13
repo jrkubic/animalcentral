@@ -76,12 +76,12 @@ class Client(FeedClient):
                               headers={"Content-Type": 'application/soap+xml; charset=utf-8; action="getCsv"'})
         return unwrap(resp.text, self.check)
 
-    def _call(self, pull: Pull, key: str, field: str, value: str, days: int) -> None:
+    def _call(self, pull: Pull, key: str, field: str, value: str, days: int, now: datetime) -> None:
         text = self._get_csv(field, value, days)
         if not text.strip():
             return
         pull.add(Input(f"argos:{key}.csv", text.encode("utf-8"), True), key)
-        self.advance(pull, key, newest(argos.parse_getcsv(text).fixes))
+        self.advance(pull, key, newest(argos.parse_getcsv(text).fixes), now)
 
     def _pull(self, pull: Pull, now: datetime) -> None:
         pull.vendor = "argos"
@@ -99,5 +99,5 @@ class Client(FeedClient):
                 days = MAX_DAYS
             calls += 1
             self.attempt(pull, key, lambda key=key, field=field, value=value, days=days:
-                         self._call(pull, key, field, value, days))
+                         self._call(pull, key, field, value, days, now))
         pull.note = "; ".join([f"{len(pull.inputs)} of {calls} calls returned data", *notes])

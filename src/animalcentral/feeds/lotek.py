@@ -72,7 +72,7 @@ class Client(FeedClient):
             return
         text = to_csv(rows(positions, tag))
         pull.add(Input(f"lotek:{tag}.csv", text.encode("utf-8"), True), tag)
-        self.advance(pull, tag, newest(lotek.parse(text).fixes))
+        self.advance(pull, tag, newest(lotek.parse(text).fixes), now)
 
     def _pull(self, pull: Pull, now: datetime) -> None:
         pull.vendor = "lotek"

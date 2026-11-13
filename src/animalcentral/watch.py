@@ -12,6 +12,7 @@ the last refresh is at least `tiles_every` old.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 import time
@@ -34,6 +35,7 @@ from animalcentral.team_import import Input, decode, import_inputs, read_inputs
 from animalcentral.vendors import detect
 
 SOURCE = "team"
+log = logging.getLogger(__name__)
 TILES_REFRESHED = "tiles:refreshed_at"  # ops.cursor keys (source `team`): when watch last refreshed the tiles,
 TILES_STALE = "tiles:stale_since"  # and since when new fixes have been waiting for a refresh ("" = none)
 
@@ -178,13 +180,16 @@ def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle
         used = [r for r in results if not r.ignored]
         result.files, result.fixes = len(used), sum(r.fixes for r in used)
         result.new, result.unresolved = sum(r.new for r in used), sum(r.unresolved for r in used)
-        result.message = pull.note
+        for warning in pull.warnings:  # data asked for but not got, or a cursor held back: worth a look
+            log.warning("%s: %s", feed.vendor, warning)
+        result.message = "; ".join(filter(None, [pull.note, *pull.warnings]))
         problems = [f"{target}: {why}" for target, why in pull.failures.items()]
         problems += [f"{r.name}: could not be read: {r.error}" for r in unreadable]
         if problems:  # the run fails and lists them; what the other targets brought is stored
             raise FeedError(f"{len(problems)} failed ({'; '.join(problems)}); imported {result.fixes} fixes "
                             f"({result.new} new) from the rest")
-        return result.fixes, result.unresolved, f"new={result.new}" + (f"; {pull.note}" if pull.note else "")
+        return result.fixes, result.unresolved, "; ".join([f"new={result.new}"] + ([result.message] if result.message
+                                                                                   else []))
 
     error = _record(conn, f"feed:{feed.vendor}", pull_and_import, cycle)
     result.ok = error is None

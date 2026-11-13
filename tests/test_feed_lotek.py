@@ -148,3 +148,13 @@ def test_one_failing_device_does_not_stop_the_others(httpx_mock):
     assert list(pull.failures) == ["device 45001"] and "404" in pull.failures["device 45001"]
     assert [i.name for i in pull.inputs] == ["lotek:45002.csv"]
     assert json.loads(pull.cursor) == {"45002": "2026-11-12T13:00:12Z"}  # the failed device keeps its cursor
+
+
+def test_a_fix_dated_in_the_future_cannot_push_the_cursor_past_now(httpx_mock):
+    add_login(httpx_mock)
+    httpx_mock.add_response(json=[position("2026-11-12T13:00:12", 35.4, -76.5),
+                                  position("2031-01-01T00:00:00", 35.5, -76.5)])  # a glitched clock on the tag
+    pull = client().pull(None, NOW)
+    assert json.loads(pull.cursor) == {"45001": "2026-11-13T13:00:00Z"}  # now plus an hour of clock skew
+    assert pull.warnings == ["45001: a fix is dated 2031-01-01T00:00:00Z, in the future; the cursor stops at "
+                             "2026-11-13T13:00:00Z"]

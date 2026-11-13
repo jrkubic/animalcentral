@@ -85,7 +85,7 @@ class Client(FeedClient):
         # The parser reads a list of pages: joining the page texts keeps every number exactly as sent.
         if pages:
             pull.add(Input("kineis:retrieve-bulk.json", f"[{','.join(pages)}]".encode("utf-8"), True), CURSOR)
-        self.advance(pull, CURSOR, latest)
+        self.advance(pull, CURSOR, latest, now)
         pull.note = f"{len(pages)} pages with messages, from {stamp(start)}"
 
     def _pull(self, pull: Pull, now: datetime) -> None:

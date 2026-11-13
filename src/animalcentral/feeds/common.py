@@ -22,6 +22,9 @@ from animalcentral.team_import import Input
 # Satellite data arrive late (store and forward, reprocessing), so time windows start a day before the cursor; the
 # import is idempotent, so the overlap costs a re-read, never a duplicate.
 OVERLAP = timedelta(days=1)
+# A cursor never moves past now plus this: one fix from a tag with a wrong clock would otherwise freeze the window
+# until that date.
+SKEW = timedelta(hours=1)
 AUTH_STATUS = {401, 403}
 LOGIN_REFUSED = {400, 401, 403}  # an OAuth2 token endpoint answers a wrong password with 400 invalid_grant
 MASK = "***"
@@ -169,10 +172,15 @@ class FeedClient:
             return None
         return start
 
-    def advance(self, pull: Pull, key: str, ts: datetime | None) -> None:
-        """Move `key` forward to `ts`; a time never moves back (an overlap re-reads older fixes)."""
+    def advance(self, pull: Pull, key: str, ts: datetime | None, now: datetime) -> None:
+        """Move `key` forward to `ts`, capped at now + SKEW (with a warning); a time never moves back (an overlap
+        re-reads older fixes)."""
         if ts is None:
             return
+        if ts > now + SKEW:
+            pull.warnings.append(f"{key}: a fix is dated {iso_z(ts)}, in the future; the cursor stops at "
+                                 f"{iso_z(now + SKEW)}")
+            ts = now + SKEW
         old = _time(pull.advances.get(key)) or _time(pull.base.get(key))
         if old is None or ts > old:
             pull.advances[key] = iso_z(ts)
