@@ -33,7 +33,8 @@ class FeedError(RuntimeError):
 
 class Secrets:
     """Values that must never appear in error text, in the spellings they could appear in: as given, URL-encoded
-    (form bodies, query strings) and XML-escaped (SOAP bodies)."""
+    (form bodies, query strings), XML-escaped as the SOAP body sends it and with quote entities, and JSON-escaped
+    (an error body that echoes a request field)."""
 
     def __init__(self) -> None:
         self._values: set[str] = set()
@@ -41,7 +42,9 @@ class Secrets:
     def add(self, *values: str | None) -> None:
         for v in values:
             if v:
-                self._values |= {v, quote(v, safe=""), quote_plus(v), escape(v, {'"': "&quot;", "'": "&apos;"})}
+                self._values |= {v, quote(v, safe=""), quote_plus(v), escape(v),
+                                 escape(v, {'"': "&quot;", "'": "&apos;"}), json.dumps(v)[1:-1],
+                                 json.dumps(v, ensure_ascii=False)[1:-1]}
 
     def redact(self, text: str) -> str:
         for v in sorted(self._values, key=len, reverse=True):  # longest first, so a value inside another goes too
@@ -94,6 +97,7 @@ class FeedClient:
                             f"[feeds.{self.vendor}] of the team file)")
         self.creds = {r.removesuffix("_env"): env[settings[r]] for r in self.roles}
         self.secrets.add(*self.creds.values())
+        http.redact = self.secrets.redact
 
     @property
     def check(self) -> str:

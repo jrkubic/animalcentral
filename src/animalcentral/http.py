@@ -37,6 +37,9 @@ class Http:
         )
         self._min_interval = min_interval
         self._retries = retries
+        # Masks secrets in an error body before it is cut to length, so a secret straddling the cut cannot leak
+        # half-spelt. Feed clients set it to their Secrets.redact.
+        self.redact: Callable[[str], str] = lambda text: text
         self._sleep = sleep
         self._last: float | None = None
 
@@ -80,7 +83,7 @@ class Http:
                 if resp.status_code not in RETRY_STATUS:
                     if resp.status_code >= 400:
                         raise HttpError(
-                            f"{method} {resp.url} returned {resp.status_code}: {resp.text[:200]}", resp.status_code
+                            f"{method} {resp.url} returned {resp.status_code}: {self.redact(resp.text)[:200]}", resp.status_code
                         )
                     return resp
                 if attempt == self._retries:
