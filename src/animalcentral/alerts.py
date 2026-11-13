@@ -183,9 +183,6 @@ on conflict (study_uid, rule_id) do update set kind = excluded.kind, name = excl
   severity = excluded.severity, settings = excluded.settings, area = excluded.area, area_name = excluded.area_name,
   updated_at = now()
 """
-# What evaluate() writes for an episode (besides the keys and the notified_* columns).
-EPISODE_COLUMNS = ("kind", "closed_at", "close_reason", "event_uid", "fix_ts", "lon", "lat", "message", "severity",
-                   "details")
 
 
 def _utc(ts: datetime) -> str:
@@ -289,7 +286,8 @@ def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
         updates = {k: v for k, v in cols.items() if old[k] != v}
         if old["closed_at"] is None and ep.closed_at is not None:
             changes.append((old["id"], "closed"))
-            updates["notified_close_at"] = stamp if silent else None
+            # an opening still waiting to be sent takes its closing with it, so no receiver hears only half
+            updates["notified_close_at"] = stamp if silent and old["notified_open_at"] else None
         elif old["closed_at"] is not None and ep.closed_at is None:  # its closing fix was flagged or removed
             updates["notified_close_at"] = None
         if updates:

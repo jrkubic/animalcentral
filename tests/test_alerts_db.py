@@ -323,3 +323,15 @@ def test_a_live_run_evaluates_then_notifies_and_fails_when_sending_does(db, make
     with pytest.raises(alerts.AlertError, match=r"1 of 2 transitions sent; the rest are sent next time: webhook "):
         alerts.run_live(db, team, T0 + 130 * H, echo=lines.append)
     assert len(lines) == 2 and [t["transition"] for t in alerts.pending(db, team)] == ["closed"]
+
+
+@pytest.mark.db
+def test_a_closing_is_not_silenced_while_its_opening_waits_to_be_sent(db, make_team):
+    team = make_team(QUIET)
+    seed(db, team, "LH-01", (0, -75.5, 35.5))
+    alerts.evaluate(db, team, T0 + H, live=True)
+    alerts.evaluate(db, team, T0 + 60 * H, live=True)  # opens; the webhook is down, so it waits
+    seed(db, team, "LH-01", (70, -75.5, 35.5))
+    alerts.evaluate(db, team, T0 + 80 * H)  # a plain `alerts` sees it close
+    # the receiver must not get an opening without its closing
+    assert [t["transition"] for t in alerts.pending(db, team)] == ["opened", "closed"]
