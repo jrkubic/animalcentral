@@ -3,18 +3,37 @@
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
 deployment window, with QC-flagged fixes (and fixes after `now`) left out, so the same data always gives the same
 episodes. Team data is small, so this runs in Python over every fix each time.
+
+evaluate() stores the episodes in ops.alert (one row per rule, deployment and opening time), deletes stored ones
+that no longer follow from the data or the team file, and returns the transitions: episodes newly opened, newly
+closed. notify() sends the transitions still to be sent to Notifiers (a webhook, the log; ThingsBoard plugs in the
+same way). Whether a transition is ever sent is decided by evaluate(); see its docstring.
 """
 from __future__ import annotations
 
+import logging
 import math
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Protocol
+from urllib.parse import urlsplit
 
-from animalcentral.team import AlertRule, Deployment, iso_z
+import psycopg
+from psycopg.types.json import Jsonb
 
+from animalcentral.http import Http, HttpError
+from animalcentral.mappers.team import deployment_uid
+from animalcentral.team import AlertRule, Deployment, Team, iso_z
+
+log = logging.getLogger(__name__)
 EARTH_M = 6_371_008.8  # mean Earth radius (IUGG)
 MIN_STATIONARY_FIXES = 3  # two Argos fixes can agree by chance; three over `hours` rarely do
+DEFAULT_MAP_URL = "http://localhost:8000/"  # `animalcentral serve`; [notify] map_url overrides it
+
+
+class AlertError(RuntimeError):
+    """A rule cannot be evaluated (an invalid area), or a transition could not be sent."""
 
 
 @dataclass(frozen=True)
@@ -134,3 +153,195 @@ def episodes(rule: AlertRule, d: Deployment, fixes: Iterable[Fix], now: datetime
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+# --- storage -------------------------------------------------------------------------------------------------------
+
+# Every movement fix of the study, with the geofence rules whose area covers it. Point-in-polygon is PostGIS
+# ST_Covers on geometry (lon/lat as a plane), not on geography: a fix on the boundary counts as inside, exactly
+# (geography's spherical tests can put an edge point either way), the edges are the straight lines the map draws
+# between vertices at the scale of a lease area or a closure, and a team's areas are small enough that great-circle
+# edges would differ by metres. Areas crossing the antimeridian are not supported.
+FIXES_SQL = """
+select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat,
+       cardinality(e.qc_flags) > 0 as flagged,
+       array(select r.rule_id from ops.alert_rule r
+             where r.study_uid = e.study_uid and r.area is not null and ST_Covers(r.area, e.geom)) as inside
+from canonical.event e
+where e.study_uid = %s and e.sensor_type not in ('acoustic', 'deployment')
+"""
+UPSERT_RULE = """
+insert into ops.alert_rule (study_uid, rule_id, kind, name, severity, settings, area, area_name)
+values (%s, %s, %s, %s, %s, %s, ST_GeomFromText(%s, 4326), %s)
+on conflict (study_uid, rule_id) do update set kind = excluded.kind, name = excluded.name,
+  severity = excluded.severity, settings = excluded.settings, area = excluded.area, area_name = excluded.area_name,
+  updated_at = now()
+"""
+# What evaluate() writes for an episode (besides the keys and the notified_* columns).
+EPISODE_COLUMNS = ("kind", "closed_at", "close_reason", "event_uid", "fix_ts", "lon", "lat", "message", "severity",
+                   "details")
+
+
+def _utc(ts: datetime) -> str:
+    return ts.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def message(rule: AlertRule, d: Deployment, ep: Episode) -> str:
+    if rule.kind == "silence":
+        since = f"last fix {_utc(ep.fix.ts)}" if ep.fix else f"none since the deployment on {_utc(d.deploy_on)}"
+        return f"{d.animal}: no fix for more than {rule.hours:g} h ({since})"
+    if rule.kind == "geofence":
+        area = rule.area_name or rule.name
+        return f"{d.animal} entered {area}" if rule.on == "enter" else f"{d.animal} left {area}"
+    return (f"{d.animal} has stayed within {rule.radius_m:g} m for {rule.hours:g} h or more (possible mortality or "
+            "a shed tag)")
+
+
+def _columns(rule: AlertRule, d: Deployment, ep: Episode) -> dict[str, Any]:
+    f = ep.fix
+    return {"kind": rule.kind, "closed_at": ep.closed_at, "close_reason": ep.close_reason,
+            "event_uid": f.uid if f else None, "fix_ts": f.ts if f else None, "lon": f.lon if f else None,
+            "lat": f.lat if f else None, "message": message(rule, d, ep), "severity": rule.severity,
+            "details": ep.details}
+
+
+def _sync_rules(conn: psycopg.Connection, team: Team, study_uid: str) -> set[str]:
+    """Store the team's rules (their areas are what the map draws); drop rules the file no longer has, with their
+    alerts. Returns the ids of rules that are new or whose settings changed."""
+    stored = {r["rule_id"]: r["settings"] for r in conn.execute(
+        "select rule_id, settings from ops.alert_rule where study_uid = %s", (study_uid,))}
+    conn.execute("delete from ops.alert_rule where study_uid = %s and rule_id <> all(%s)",
+                 (study_uid, [r.id for r in team.alerts]))
+    fresh = set()
+    for rule in team.alerts:
+        settings = rule.settings()
+        if stored.get(rule.id) != settings:
+            fresh.add(rule.id)
+            conn.execute(UPSERT_RULE, (study_uid, rule.id, rule.kind, rule.name, rule.severity, Jsonb(settings),
+                                       rule.area_wkt, rule.area_name))
+    bad = conn.execute("select rule_id, ST_IsValidReason(area) as why from ops.alert_rule where study_uid = %s "
+                       "and area is not null and not ST_IsValid(area) order by rule_id", (study_uid,)).fetchone()
+    if bad:
+        raise AlertError(f"alert {bad['rule_id']}: the area is not a valid polygon: {bad['why']} (a ring that crosses "
+                         "itself, or polygons that overlap)")
+    return fresh
+
+
+def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
+           ) -> dict[tuple[str, str, datetime], tuple[AlertRule, Deployment, Episode]]:
+    by_dep: dict[str, list[dict]] = {}
+    for r in conn.execute(FIXES_SQL, (study_uid,)):
+        by_dep.setdefault(r["deployment_uid"], []).append(r)
+    found = {}
+    for rule in team.alerts:
+        for d in team.deployments:
+            uid = deployment_uid(team.key(d))
+            fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"])
+                     for r in by_dep.get(uid, ())]
+            for ep in episodes(rule, d, fixes, now):
+                found[(rule.id, uid, ep.opened_at)] = (rule, d, ep)
+    return found
+
+
+def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, *, live: bool = False
+             ) -> list[dict[str, Any]]:
+    """Compute every episode of the team's rules as of `now` (default: the current time), store them, delete stored
+    episodes that no longer follow from the data or the team file, and return the transitions since the last
+    evaluation: episodes newly opened, newly closed (both, for one that did both in between), in time order.
+
+    Historical episodes are never notified. A transition is sent only when it happens during a live run (`watch`,
+    or `animalcentral alerts --notify`: live=True); any other evaluation (`alerts`, `alerts --rebuild`) records its
+    transitions as dealt with (the notified_* columns are set, nothing is sent). Even a live run is silent for a rule
+    evaluated for the first time, or whose settings changed: the first evaluation of a team, or a rule added to a
+    team with months of data, would otherwise announce every past episode. A transition left unsent (the webhook was
+    down) stays pending until a later notify() succeeds; a non-live evaluation does not clear it.
+
+    Committed before returning. Raises AlertError for a geofence area PostGIS finds invalid."""
+    now = now or utcnow()
+    study_uid = f"team:{team.id}"
+    fresh = _sync_rules(conn, team, study_uid)
+    found = _found(conn, team, study_uid, now)
+    stored = {(r["rule_id"], r["deployment_uid"], r["opened_at"]): r for r in conn.execute(
+        "select * from ops.alert where study_uid = %s", (study_uid,))}
+    stamp, changes = utcnow(), []  # changes: (alert id, "opened" | "closed")
+    for key in sorted(found, key=lambda k: (k[2], k[0], k[1])):  # time order, so ids follow it on a rebuild
+        rule, d, ep = found[key]
+        silent = not live or rule.id in fresh
+        cols = _columns(rule, d, ep)
+        old = stored.get(key)
+        if old is None:
+            cols.update(notified_open_at=stamp if silent else None,
+                        notified_close_at=stamp if silent and ep.closed_at else None)
+            names = ["study_uid", "rule_id", "deployment_uid", "opened_at", *cols]
+            values = [study_uid, *key, *(Jsonb(v) if k == "details" else v for k, v in cols.items())]
+            alert_id = conn.execute(f"insert into ops.alert ({', '.join(names)}) values "
+                                    f"({', '.join(['%s'] * len(names))}) returning id", values).fetchone()["id"]
+            changes.append((alert_id, "opened"))
+            if ep.closed_at:
+                changes.append((alert_id, "closed"))
+            continue
+        updates = {k: v for k, v in cols.items() if old[k] != v}
+        if old["closed_at"] is None and ep.closed_at is not None:
+            changes.append((old["id"], "closed"))
+            updates["notified_close_at"] = stamp if silent else None
+        elif old["closed_at"] is not None and ep.closed_at is None:  # its closing fix was flagged or removed
+            updates["notified_close_at"] = None
+        if updates:
+            conn.execute(f"update ops.alert set {', '.join(f'{k} = %s' for k in updates)} where id = %s",
+                         [*(Jsonb(v) if k == "details" else v for k, v in updates.items()), old["id"]])
+    stale = [r["id"] for key, r in stored.items() if key not in found]
+    conn.execute("delete from ops.alert where id = any(%s)", (stale,))
+    conn.commit()
+    return transitions(conn, team, changes)
+
+
+def rebuild(conn: psycopg.Connection, team: Team, now: datetime | None = None) -> list[dict[str, Any]]:
+    """Drop the team's alerts and compute them again from its whole history, silently (`alerts --rebuild`). Alert
+    ids change, so map links sent earlier stop working."""
+    conn.execute("delete from ops.alert where study_uid = %s", (f"team:{team.id}",))
+    return evaluate(conn, team, now)
+
+
+def _transition(row: dict[str, Any], event: str, team: Team) -> dict[str, Any]:
+    """Everything a receiver needs about one alert opening or closing. `id` is unique per alert and transition, so
+    a receiver can drop a repeat (a retried POST, a transition re-sent after another notifier failed)."""
+    deps = {deployment_uid(team.key(d)): d for d in team.deployments}
+    rules = {r.id: r for r in team.alerts}
+    d, rule = deps.get(row["deployment_uid"]), rules.get(row["rule_id"])
+    base = team.notify.get("map_url", DEFAULT_MAP_URL)
+    position = None
+    if row["lon"] is not None:
+        position = {"lon": row["lon"], "lat": row["lat"], "ts": iso_z(row["fix_ts"]), "event_uid": row["event_uid"]}
+    return {
+        "id": f"{row['id']}:{event}", "transition": event, "alert_id": row["id"], "kind": row["kind"],
+        "rule": row["rule_id"], "rule_name": rule.name if rule else row["rule_id"], "severity": row["severity"],
+        "study": team.id, "animal": d.animal if d else None, "species": d.species if d else None,
+        "tag": d.tag if d else None, "vendor": d.vendor if d else None, "deployment": row["deployment_uid"],
+        "opened_at": iso_z(row["opened_at"]), "closed_at": iso_z(row["closed_at"]) if row["closed_at"] else None,
+        "close_reason": row["close_reason"], "position": position, "message": row["message"],
+        "details": row["details"], "url": f"{base.rstrip('/')}/#alert={row['id']}",
+    }
+
+
+def transitions(conn: psycopg.Connection, team: Team, changes: list[tuple[int, str]]) -> list[dict[str, Any]]:
+    rows = {r["id"]: r for r in conn.execute("select * from ops.alert where id = any(%s)",
+                                             ([i for i, _ in changes],))}
+    return [_transition(rows[i], event, team) for i, event in changes if i in rows]
+
+
+PENDING_SQL = """
+select * from ops.alert
+where study_uid = %s and (notified_open_at is null or (closed_at is not null and notified_close_at is null))
+"""
+
+
+def pending(conn: psycopg.Connection, team: Team) -> list[dict[str, Any]]:
+    """Transitions still to be sent, in time order (an alert's opening before its closing)."""
+    out = []
+    for r in conn.execute(PENDING_SQL, (f"team:{team.id}",)):
+        if r["notified_open_at"] is None:
+            out.append((r["opened_at"], r["id"], 0, r, "opened"))
+        if r["closed_at"] is not None and r["notified_close_at"] is None:
+            out.append((r["closed_at"], r["id"], 1, r, "closed"))
+    out.sort(key=lambda x: x[:3])
+    return [_transition(r, event, team) for *_, r, event in out]

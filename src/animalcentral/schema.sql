@@ -36,6 +36,42 @@ create table if not exists ops.speed_limit (
   max_mps double precision not null
 );
 
+-- Alerts (animalcentral.alerts): a team's [[alert]] rules as last evaluated, and the episodes they found.
+create table if not exists ops.alert_rule (
+  study_uid text not null,                 -- team:<study id>
+  rule_id text not null,
+  kind text not null,                      -- silence | geofence | stationary
+  name text not null,
+  severity text not null,                  -- info | warning | critical
+  settings jsonb not null,                 -- the rule as the team file states it; a change re-evaluates it silently
+  area geometry(Geometry, 4326),           -- geofence: the area, for evaluation and for the map
+  area_name text,
+  updated_at timestamptz not null default now(),
+  primary key (study_uid, rule_id)
+);
+create table if not exists ops.alert (
+  id bigserial primary key,
+  study_uid text not null,
+  rule_id text not null,
+  kind text not null,
+  deployment_uid text not null,
+  opened_at timestamptz not null,
+  closed_at timestamptz,                   -- null while open
+  close_reason text,
+  event_uid text,                          -- the fix that opened it (silence: the last fix before the gap)
+  fix_ts timestamptz,
+  lon double precision,
+  lat double precision,
+  message text not null,
+  severity text not null,
+  details jsonb not null default '{}',
+  notified_open_at timestamptz,            -- null: the opening still has to be sent
+  notified_close_at timestamptz,           -- null on a closed alert: the closing still has to be sent
+  unique (study_uid, rule_id, deployment_uid, opened_at),
+  foreign key (study_uid, rule_id) references ops.alert_rule on delete cascade
+);
+create index if not exists alert_open_idx on ops.alert (study_uid) where closed_at is null;
+
 -- raw: source records exactly as received ------------------------------------
 create table if not exists raw.record (
   source text not null,
