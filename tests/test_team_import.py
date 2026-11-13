@@ -265,3 +265,15 @@ def test_date_order_option_reaches_the_lotek_parser(db, run, tmp_path):
     assert run(odd, "--date-order", "dmy").exit_code == 0
     assert count(db, "raw.record where kind = 'fix' and payload #>> '{row,ts}' like '2024-04-03%'") == 1
     assert run(odd, "--date-order", "ymd").exit_code == 2
+
+
+@pytest.mark.db
+def test_two_teams_importing_the_same_rows_keep_their_own_records(db, run):
+    assert run(FIXTURES / "lotek-webservice.csv").exit_code == 0
+    other = TEAM.replace('id = "fixture-team"', 'id = "other-team"')
+    assert run(FIXTURES / "lotek-webservice.csv", team=other).exit_code == 0
+    by_study = {r["s"]: r["n"] for r in db.execute(
+        "select payload->>'study' as s, count(*) as n from raw.record where kind = 'fix' group by 1")}
+    assert by_study == {"fixture-team": 3, "other-team": 3}
+    assert count(db, "canonical.event where study_uid = 'team:fixture-team'") == 3
+    assert count(db, "canonical.event where study_uid = 'team:other-team'") == 3

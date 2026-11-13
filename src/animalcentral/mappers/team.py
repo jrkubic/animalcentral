@@ -32,7 +32,8 @@ def map_study(key: str, p: dict) -> Mapped:
 
 def map_deployment(key: str, p: dict) -> Mapped:
     study_uid = f"{SOURCE}:{p['study']}"
-    ind_uid, tag_uid = f"{study_uid}:{p['animal']}", f"{SOURCE}:{p['vendor']}:{p['tag']}"
+    # the tag uid includes the study: two teams with the same vendor tag id must not share (and overwrite) a row
+    ind_uid, tag_uid = f"{study_uid}:{p['animal']}", f"{study_uid}:{p['vendor']}:{p['tag']}"
     return Mapped(
         individual=[{"uid": ind_uid, "study_uid": study_uid, "source_individual_id": p["animal"],
                      "scientific_name": p.get("species")}],

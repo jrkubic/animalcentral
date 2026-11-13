@@ -39,10 +39,11 @@ def test_deployment_rows():
     m = team.map_deployment(DEP_KEY, DEPLOYMENT)
     assert m.individual == [{"uid": "team:demo:LH-01", "study_uid": "team:demo", "source_individual_id": "LH-01",
                              "scientific_name": "Caretta caretta"}]
-    assert m.tag == [{"uid": "team:wildlife_computers:235617", "source": "team", "source_tag_id": "235617",
+    # the tag belongs to the study: two teams naming the same vendor tag id do not share a row
+    assert m.tag == [{"uid": "team:demo:wildlife_computers:235617", "source": "team", "source_tag_id": "235617",
                       "manufacturer": "Wildlife Computers", "sensor_type": "argos"}]
     assert m.deployment == [{"uid": DEP_UID, "individual_uid": "team:demo:LH-01",
-                             "tag_uid": "team:wildlife_computers:235617",
+                             "tag_uid": "team:demo:wildlife_computers:235617",
                              "deploy_on": datetime(2024, 6, 1, 14, tzinfo=UTC),
                              "deploy_off": datetime(2024, 11, 30, tzinfo=UTC)}]
 

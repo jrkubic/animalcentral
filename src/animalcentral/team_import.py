@@ -133,9 +133,10 @@ def read_inputs(paths: Iterable[str | Path]) -> Iterator[Input]:
             raise FileNotFoundError(f"{path} does not exist")
 
 
-def fix_key(vendor: str, fix: dict) -> str:
-    """Same vendor, tag, time, position and fix type: same key, so importing a file twice stores it once."""
-    parts = [vendor, fix["tag"], iso_z(fix["ts"]), f"{fix['lat']:.6f}", f"{fix['lon']:.6f}", fix["fix_type"]]
+def fix_key(study: str, vendor: str, fix: dict) -> str:
+    """Same study, vendor, tag, time, position and fix type: same key, so importing a file twice stores it once.
+    The study is part of it so two teams importing the same rows keep their own records."""
+    parts = [study, vendor, fix["tag"], iso_z(fix["ts"]), f"{fix['lat']:.6f}", f"{fix['lon']:.6f}", fix["fix_type"]]
     return hashlib.sha1("|".join(parts).encode()).hexdigest()
 
 
@@ -181,7 +182,7 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         return result
     records = {}
     for fix in parsed.fixes:
-        key = fix_key(result.vendor, fix)
+        key = fix_key(team.id, result.vendor, fix)
         if key in written:
             parsed.skip("in an earlier file")
             continue
