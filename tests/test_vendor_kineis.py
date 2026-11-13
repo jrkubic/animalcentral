@@ -46,3 +46,12 @@ def test_a_revision_resent_with_a_later_acquisition_is_a_repeat_not_an_older_rev
     again = dict(page["contents"][1], deviceMsgUid=1, dopplerAcqDatetime="2025-08-10T16:25:00.000Z")
     out = kineis.parse(json.dumps({"contents": page["contents"] + [again]}))
     assert out.skipped["older Doppler revision"] == 1 and out.skipped["repeated location"] == 2
+
+
+def test_a_bad_date_skips_that_location_not_the_file():
+    page = json.loads(TEXT)
+    page["contents"][2]["dopplerDatetime"] = "yesterday"  # location 502; its message's GPS fix is a repeat anyway
+    page["contents"][0]["gpsLocDatetime"] = "not a date"  # the first GPS fix: the repeat on message 3 still has it
+    out = kineis.parse(json.dumps(page))
+    assert out.skipped["bad date"] == 2
+    assert [f["fix_type"] for f in out.fixes] == ["GPS", "Doppler", "Doppler"]

@@ -43,6 +43,11 @@ def parse_getcsv(text: str) -> Parsed:
         if not when or lat is None or lon is None:
             out.skip("no location")
             continue
+        try:
+            ts = parse_ts(when)
+        except ValueError:  # one unreadable date drops that row, not the file
+            out.skip("bad date")
+            continue
         tag = t.get(row, "platformId")
         if (tag, when, lat, lon) in seen:
             out.skip("repeated message of a pass")
@@ -57,7 +62,7 @@ def parse_getcsv(text: str) -> Parsed:
                   "orientation_deg": num(t.get(row, "orientation")) if semi_major else None,
                   "hdop": num(t.get(row, "hdop"))}
         gps = lc == "G"  # class G is a GPS position relayed through Argos
-        out.add(tag=tag, ts=parse_ts(when), lon=lon, lat=lat, sensor="gps" if gps else "argos",
+        out.add(tag=tag, ts=ts, lon=lon, lat=lat, sensor="gps" if gps else "argos",
                 fix_type="GPS" if gps else "Argos", lc=None if gps else lc,
                 error_m=positive(t.get(row, "errorRadius")) or semi_major, extras=extras)
     return out

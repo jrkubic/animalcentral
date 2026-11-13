@@ -58,3 +58,9 @@ def test_diag_two_digit_years(yy, year):
 def parse_one(text):
     (fix,) = argos.parse(text).fixes
     return fix
+
+
+def test_a_bad_getcsv_date_skips_the_row_not_the_file():
+    text = (FIXTURES / "argos-getcsv.csv").read_text(encoding="utf-8").replace("2024-06-03T10:14:58.000Z", "garbage")
+    out = argos.parse(text)
+    assert out.skipped["bad date"] == 3 and len(out.fixes) == 2  # the 3 messages of that pass
