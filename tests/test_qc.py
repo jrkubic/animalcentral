@@ -301,3 +301,32 @@ def test_the_team_copy_of_a_duplicate_is_kept(db):
     f = flags(db)
     assert f["team:e1"] == ([], None)
     assert f["movebank:e1"] == (["duplicate"], "team:e1") and f["atn:e1"] == (["duplicate"], "team:e1")
+
+
+def test_scoped_qc_releases_public_copies_of_team_fixes_that_are_gone(db):
+    _team_and_atn(db)
+    db.execute("update canonical.event set loc_quality = 'B' where uid = 'atn:1'")  # a flag of its own to keep
+    db.commit()
+    run_qc(db)
+    assert flags(db)["atn:1"] == (["low_argos_class", "duplicate"], "team:dup")
+    run_qc(db, source="team")
+    assert flags(db)["atn:1"] == (["low_argos_class", "duplicate"], "team:dup")  # still a pair: kept
+    db.execute("delete from canonical.event where uid = 'team:dup'")  # its deployment left the team file
+    db.commit()
+    run_qc(db, source="team")
+    assert flags(db)["atn:1"] == (["low_argos_class"], None)
+
+
+def test_scoped_qc_releases_public_copies_of_team_fixes_that_moved(db):
+    _team_and_atn(db)
+    run_qc(db)
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-74 35)' where uid = 'team:dup'")
+    db.commit()
+    run_qc(db, source="team")
+    f = flags(db)
+    assert f["atn:1"] == ([], None) and f["atn:fast"][0] == ["speed"]
+
+
+def test_duplicate_pointers_are_indexed(db):
+    (row,) = db.execute("select indexdef from pg_indexes where indexname = 'event_dup_of_idx'").fetchall()
+    assert "dup_of" in row["indexdef"] and "WHERE (dup_of IS NOT NULL)" in row["indexdef"]

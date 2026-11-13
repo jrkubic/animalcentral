@@ -123,6 +123,8 @@ create index if not exists event_geom_idx on canonical.event using gist (geom);
 create index if not exists event_dep_ts_idx on canonical.event (deployment_uid, ts);
 create index if not exists event_species_ts_idx on canonical.event (lower(scientific_name), ts);
 create index if not exists event_study_idx on canonical.event (study_uid, deployment_uid, ts);
+-- Rows flagged as copies of another row: few, and found by their partner's uid prefix (qc.RELEASE_SQL).
+create index if not exists event_dup_of_idx on canonical.event (dup_of text_pattern_ops) where dup_of is not null;
 create index if not exists study_footprint_idx on canonical.study using gist (footprint);
 
 -- tiles: what Martin serves ---------------------------------------------------

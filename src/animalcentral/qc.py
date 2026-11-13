@@ -18,8 +18,9 @@ run_qc(source=...) recomputes one source only, so a team import never rescans th
 low-class and speed rules are exact when scoped: they look at one deployment at a time, and a deployment belongs
 to one source. The duplicate rule is not run, because finding a source's duplicates means scanning every other
 source in the same species and time windows (most of the full run's cost), and its verdict can land on the other
-source's row. A scoped run therefore keeps the duplicate flags of the last full run and never touches other
-sources' rows; `animalcentral qc` (unscoped) brings duplicates up to date.
+source's row. A scoped run therefore keeps the duplicate flags of the last full run, and touches other sources'
+rows only to release those flagged as copies of one of its rows that is gone or no longer a match (RELEASE_SQL);
+`animalcentral qc` (unscoped) brings duplicates fully up to date.
 """
 from __future__ import annotations
 
@@ -100,6 +101,22 @@ KEPT_DUPLICATES = """dup as (
   select uid, dup_of as other from canonical.event e where 'duplicate' = any(qc_flags){scope}
 ),"""
 SCOPE = " and e.source = %(source)s"
+# A scoped run also releases other sources' rows flagged as copies of this source's rows when the partner is gone
+# (its deployment left the team file, it was quarantined) or no longer matches (moved, retimed): otherwise they
+# stay hidden from the tiles until a full run. Event uids start with '<source>:', so the partial index on dup_of
+# finds them without scanning the public fixes.
+RELEASE_SQL = """
+update canonical.event a
+set qc_flags = array_remove(a.qc_flags, 'duplicate'), dup_of = null
+where a.dup_of is not null and a.dup_of like %(prefix)s and a.source <> %(source)s
+  and not exists (
+    select 1 from canonical.event b
+    where b.uid = a.dup_of
+      and lower(b.scientific_name) = lower(a.scientific_name)
+      and b.sensor_type = a.sensor_type
+      and b.ts between a.ts - %(window)s::interval and a.ts + %(window)s::interval
+      and ST_DWithin(a.geom::geography, b.geom::geography, %(dist)s))
+"""
 
 COUNTS = """
 select count(*) filter (where 'low_argos_class' = any(qc_flags)) as low_argos_class,
@@ -128,6 +145,8 @@ def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEE
     params = {"default": default_max_speed, "window": f"{DUP_WINDOW_SECONDS} seconds", "dist": DUP_DISTANCE_M,
               "source": source}
     conn.execute(apply_sql(source is not None), params)
+    if source is not None:
+        conn.execute(RELEASE_SQL, {**params, "prefix": source.replace("%", r"\%").replace("_", r"\_") + ":%"})
     counts = dict(conn.execute(COUNTS.format(scope=SCOPE if source else ""), params).fetchone())
     if refresh_tiles:
         refresh_tile_views(conn)
