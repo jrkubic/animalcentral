@@ -253,3 +253,15 @@ def test_missing_paths_fail_before_anything_is_written(db, run, tmp_path):
     result = run(tmp_path / "nope.csv")
     assert result.exit_code == 2 and "does not exist" in result.output
     assert count(db, "ops.ingest_run") == 0
+
+
+@pytest.mark.db
+def test_date_order_option_reaches_the_lotek_parser(db, run, tmp_path):
+    from tests.test_vendor_lotek import AMBIGUOUS
+    odd = tmp_path / "lotek.csv"
+    odd.write_text(AMBIGUOUS)
+    result = run(odd)
+    assert result.exit_code == 1 and "--date-order" in result.output
+    assert run(odd, "--date-order", "dmy").exit_code == 0
+    assert count(db, "raw.record where kind = 'fix' and payload #>> '{row,ts}' like '2024-04-03%'") == 1
+    assert run(odd, "--date-order", "ymd").exit_code == 2

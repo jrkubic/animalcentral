@@ -21,7 +21,7 @@ from animalcentral.mappers.common import parse_ts
 from animalcentral.mappers.team import deployment_uid
 from animalcentral.raw import put_changed
 from animalcentral.team import Team, iso_z
-from animalcentral.vendors import PARSERS, detect, tag_ids
+from animalcentral.vendors import detect, parse, tag_ids
 from animalcentral.vendors.common import json_safe
 
 SOURCE = "team"
@@ -160,7 +160,8 @@ def write_catalog(conn: psycopg.Connection, team: Team, run_id: int | None) -> N
 
 
 def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, explicit: bool, run_id: int | None,
-                vendor: str | None = None, written: set[str] | None = None) -> FileResult:
+                vendor: str | None = None, written: set[str] | None = None,
+                date_order: str | None = None) -> FileResult:
     """Parse one file and store its fixes. `written` holds the keys earlier files of this import stored: a fix in
     two files (a WC zip's un-numbered and solver-run Locations) is stored by the first only, so its `file` does not
     flip on every re-import."""
@@ -172,7 +173,7 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         result.error = "not a recognised vendor file (name one with --vendor)"
         return result
     try:
-        parsed = PARSERS[result.vendor](text)
+        parsed = parse(result.vendor, text, date_order)
     except ValueError as exc:
         # With --vendor, a zip's or folder's other files (WC Argos.csv, Behavior.csv...) are expected not to parse.
         result.ignored = not explicit and vendor is not None
@@ -213,7 +214,7 @@ def reresolve(conn: psycopg.Connection, team: Team, run_id: int | None) -> int:
 
 
 def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path], run_id: int | None,
-                vendor: str | None = None) -> list[FileResult]:
+                vendor: str | None = None, date_order: str | None = None) -> list[FileResult]:
     """Write the study, deployments and every file's fixes; commit after each file."""
     write_catalog(conn, team, run_id)
     conn.commit()
@@ -222,7 +223,8 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
         if item.skip:
             results.append(FileResult(item.name, error=item.skip, ignored=True))
             continue
-        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, written))
+        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, written,
+                                   date_order))
         conn.commit()
     reresolve(conn, team, run_id)
     conn.commit()

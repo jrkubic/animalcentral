@@ -16,6 +16,7 @@ from animalcentral.ops import Skips, finish_run, recent_runs, start_run
 from animalcentral.qc import run_qc
 from animalcentral.team import VENDORS, TeamError, load_team
 from animalcentral.team_import import FileResult, import_team
+from animalcentral.vendors.lotek import DATE_ORDERS
 
 app = typer.Typer(help="animalcentral: one catalog and map for animal tracking data.", no_args_is_help=True)
 SOURCES = ("atn", "obis_otn", "movebank")
@@ -210,11 +211,15 @@ def import_cmd(
                                        "team file only."),
     vendor: str | None = typer.Option(None, "--vendor", help=f"Read every file as this vendor's format when the "
                                       f"headers are ambiguous: {' | '.join(VENDORS)}."),
+    date_order: str | None = typer.Option(None, "--date-order", help="dmy | mdy: the order of Lotek slash dates "
+                                          "when no day above 12 shows it (such files are rejected otherwise)."),
     then_map: bool = typer.Option(True, "--map/--no-map", help="Map the team source and run its QC afterwards."),
 ) -> None:
     """Import a team's own tags: its study, deployments and vendor files (Wildlife Computers, Lotek, Argos, Kinéis)."""
     if vendor is not None and vendor not in VENDORS:
         raise typer.BadParameter(f"vendor must be one of {', '.join(VENDORS)}", param_hint="--vendor")
+    if date_order is not None and date_order not in DATE_ORDERS:
+        raise typer.BadParameter(f"date order must be one of {', '.join(DATE_ORDERS)}", param_hint="--date-order")
     try:
         team = load_team(team_file)
     except TeamError as exc:
@@ -223,7 +228,7 @@ def import_cmd(
     results: list[FileResult] = []
 
     def do_import(run_id: int, skips: Skips) -> tuple[int, int]:
-        results.extend(import_team(conn, team, paths or [], run_id, vendor=vendor))
+        results.extend(import_team(conn, team, paths or [], run_id, vendor=vendor, date_order=date_order))
         _import_summary(results, team_file)
         for r in results:
             if r.error and not r.ignored:

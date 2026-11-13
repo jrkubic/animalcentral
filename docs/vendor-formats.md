@@ -135,8 +135,10 @@ Device Name,Device ID,Date & Time [GMT],Date & Time [Local],Latitude,Longitude,A
   and ignore Local.
 - **Raw date string UNVERIFIED:** every public sample was re-saved by Excel (serials such as `43374.292`,
   `12/20/2016 2:00`, `19/3/2024 12:00`). The parser accepts ISO, `M/D/YYYY H:MM[:SS]`, `D/M/YYYY ...` and Excel
-  serials. Day-first vs month-first is decided per file: a first number above 12 means day-first, a second number above
-  12 means month-first; with no evidence either way, month-first. A file with both is rejected.
+  serials (rounded to the second), with optional `AM`/`PM` and 2-digit years (00-69 are 20xx). Day-first vs
+  month-first is decided per file: a first number above 12 means day-first, a second number above 12 means
+  month-first. A file with no evidence either way is rejected rather than guessed: import it with
+  `--date-order dmy` or `--date-order mdy`. A file with both is rejected.
 - `Fix Status` (OBSERVED): `3D-V Fix`, `3D Fix` (older Iridium; "V" = validated, INFERRED);
   `4 or more SV KF     (6 SVs)`, `3-D least-squares   (4 SVs)` (LiteTrack-style, padded, satellite count in brackets).
   The full vocabulary, and how no-fix rows look in a CSV, are UNVERIFIED. The parser drops rows with no lat/lon, with

@@ -14,6 +14,13 @@ ALIASES = {"wildlife_computers": "deploy_id", "kineis": "device_uid"}
 HEAD_LINES = 50  # headers sit on line 1, or after a short preamble (old WC comma lines, Lotek 'Product ID:' block)
 
 
+def parse(vendor: str, text: str, date_order: str | None = None) -> Parsed:
+    """Parse with the vendor's parser. `date_order` ('dmy' | 'mdy') settles ambiguous Lotek slash dates."""
+    if vendor == "lotek":
+        return lotek.parse(text, date_order=date_order)
+    return PARSERS[vendor](text)
+
+
 def tag_ids(vendor: str, fix: dict) -> list[str]:
     """The ids to look a fix up by in the team file: its tag, then its alias."""
     alias = (fix.get("extras") or {}).get(ALIASES.get(vendor, ""))

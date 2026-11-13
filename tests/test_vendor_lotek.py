@@ -75,3 +75,39 @@ def test_collar_download_takes_the_tag_from_the_preamble():
 def test_a_file_without_any_device_id_is_rejected():
     with pytest.raises(ValueError, match="Device ID"):
         lotek.parse("Date & Time [GMT],Latitude,Longitude\n2024-09-14 13:00,10,10\n")
+
+
+AMBIGUOUS = f"{HEADER}\n1,3/4/2024 12:00,,10,10,0,3D Fix,1\n1,5/6/2024 12:00,,10,10,0,3D Fix,1\n"
+
+
+def test_ambiguous_dates_fail_instead_of_guessing():
+    with pytest.raises(ValueError, match="day or the month.*--date-order"):
+        lotek.parse(AMBIGUOUS)
+
+
+@pytest.mark.parametrize("order, first", [("dmy", datetime(2024, 4, 3, 12, tzinfo=UTC)),
+                                          ("mdy", datetime(2024, 3, 4, 12, tzinfo=UTC))])
+def test_the_date_order_can_be_given(order, first):
+    assert lotek.parse(AMBIGUOUS, date_order=order).fixes[0]["ts"] == first
+
+
+def test_a_given_date_order_that_the_file_contradicts_is_an_error():
+    with pytest.raises(ValueError, match="day-first"):
+        lotek.parse(f"{HEADER}\n1,19/3/2024 12:00,,10,10,0,3D Fix,1\n", date_order="mdy")
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("45549.5000115", datetime(2024, 9, 14, 12, 0, 1, tzinfo=UTC)),  # 43200.99 s: rounded, not cut to 12:00:00
+    ("9/14/2024 1:00:12 PM", datetime(2024, 9, 14, 13, 0, 12, tzinfo=UTC)),
+    ("9/14/2024 12:30:00 AM", datetime(2024, 9, 14, 0, 30, tzinfo=UTC)),
+    ("9/14/2024 12:05 pm", datetime(2024, 9, 14, 12, 5, tzinfo=UTC)),
+    ("9/14/24 13:00", datetime(2024, 9, 14, 13, tzinfo=UTC)),
+    ("12/31/69 23:00", datetime(2069, 12, 31, 23, tzinfo=UTC)),  # 2-digit years: 00-69 are 20xx
+    ("12/31/70 23:00", datetime(1970, 12, 31, 23, tzinfo=UTC)),
+])
+def test_excel_rounding_am_pm_and_two_digit_years(value, expected):
+    assert lotek.parse(f"{HEADER}\n1,{value},,10,10,0,3D Fix,1\n").fixes[0]["ts"] == expected
+
+
+def test_an_am_pm_hour_above_12_is_a_bad_date():
+    assert lotek.parse(f"{HEADER}\n1,12/14/2024 13:00 PM,,10,10,0,3D Fix,1\n").skipped == {"bad date": 1}
