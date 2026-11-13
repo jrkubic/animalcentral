@@ -10,11 +10,10 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime, timedelta
-from typing import Any
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from animalcentral.feeds.common import FeedClient, FeedError, Pull, advance, dump_cursor, latest
+from animalcentral.feeds.common import CredentialsError, FeedClient, FeedError, Pull, newest
 from animalcentral.team_import import Input
 from animalcentral.vendors import argos
 
@@ -42,7 +41,7 @@ def unwrap(response: str, check: str = "the Argos username and password") -> str
     if not m:
         fault = FAULT.search(response)
         detail = f": {fault.group(1).strip()[:200]}" if fault else ""
-        raise FeedError(f"argos: the getCsv response has no <return> element{detail}")
+        raise FeedError(f"the getCsv response has no <return> element{detail}")
     # Parsing the element (rather than unescaping by hand) also decodes numeric references and CDATA. The stdlib
     # parser resolves no external entities and limits entity expansion (expat >= 2.4).
     text = ElementTree.fromstring(f"<return>{m.group(1)}</return>").text or ""
@@ -52,8 +51,8 @@ def unwrap(response: str, check: str = "the Argos username and password") -> str
         if codes and all(code == NO_DATA for code, _ in codes):
             return ""
         if any(code == AUTH for code, _ in codes):
-            raise FeedError(f"argos: ArgosWS refused the credentials (error 3): check {check}")
-        raise FeedError("argos: ArgosWS error " + "; ".join(f"{c}: {msg[:200]}" for c, msg in codes or [("?", "")]))
+            raise CredentialsError(f"ArgosWS refused the credentials (error 3): check {check}")
+        raise FeedError("ArgosWS error " + "; ".join(f"{c}: {msg[:200]}" for c, msg in codes or [("?", "")]))
     return text
 
 
@@ -77,12 +76,20 @@ class Client(FeedClient):
                               headers={"Content-Type": 'application/soap+xml; charset=utf-8; action="getCsv"'})
         return unwrap(resp.text, self.check)
 
-    def _pull(self, cursor: dict[str, Any], now: datetime) -> Pull:
-        inputs, found, notes = [], {}, []
+    def _call(self, pull: Pull, key: str, field: str, value: str, days: int) -> None:
+        text = self._get_csv(field, value, days)
+        if not text.strip():
+            return
+        pull.add(Input(f"argos:{key}.csv", text.encode("utf-8"), True), key)
+        self.advance(pull, key, newest(argos.parse_getcsv(text).fixes))
+
+    def _pull(self, pull: Pull, now: datetime) -> None:
+        pull.vendor = "argos"
+        notes, calls = [], 0
         for key, field, value, deployments in self.targets():
             if not deployments:
                 continue
-            start = self.window_start(cursor.get(key), deployments, now)
+            start = self.window_start(pull.base.get(key), deployments, now)
             earliest = now - timedelta(days=MAX_DAYS)
             if start is None or all(d.deploy_off is not None and d.deploy_off <= earliest for d in deployments):
                 continue  # ended, or ended before the oldest day ArgosWS still holds
@@ -90,11 +97,7 @@ class Client(FeedClient):
             if days > MAX_DAYS:
                 notes.append(f"{key} limited to {MAX_DAYS} days (older data: import a file)")
                 days = MAX_DAYS
-            text = self._get_csv(field, value, days)
-            if not text.strip():
-                continue
-            inputs.append(Input(f"argos:{key}.csv", text.encode("utf-8"), True))
-            found.update(latest(argos.parse_getcsv(text).fixes, key=key))
-        merged = advance(cursor, found)
-        note = "; ".join([f"{len(inputs)} of {len(self.targets())} calls returned data", *notes])
-        return Pull(inputs, dump_cursor(merged) if merged != cursor else None, vendor="argos", note=note)
+            calls += 1
+            self.attempt(pull, key, lambda key=key, field=field, value=value, days=days:
+                         self._call(pull, key, field, value, days))
+        pull.note = "; ".join([f"{len(pull.inputs)} of {calls} calls returned data", *notes])

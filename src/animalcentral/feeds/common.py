@@ -10,7 +10,7 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 from urllib.parse import quote, quote_plus
 from xml.sax.saxutils import escape
 
@@ -29,6 +29,10 @@ MASK = "***"
 
 class FeedError(RuntimeError):
     """A feed failed. The message is already redacted."""
+
+
+class CredentialsError(FeedError):
+    """The vendor refused the credentials: every target would fail the same way, so the whole pull stops."""
 
 
 class Secrets:
@@ -54,10 +58,32 @@ class Secrets:
 
 @dataclass
 class Pull:
+    """What one pull brought, target by target (a device, a platform, a deployment): the targets that failed are
+    listed, and the others are imported and advance their cursors."""
+
     inputs: list[Input] = field(default_factory=list)  # what to import, in the form the vendor parsers read
-    cursor: str | None = None  # the cursor to store once the import has committed; None keeps the old one
+    base: dict[str, Any] = field(default_factory=dict)  # the cursor as it was read
+    advances: dict[str, Any] = field(default_factory=dict)  # cursor key -> new value, for targets pulled fine
+    targets: dict[str, tuple[str, ...]] = field(default_factory=dict)  # input name -> the cursor keys it advances
+    failures: dict[str, str] = field(default_factory=dict)  # target -> what went wrong (redacted)
+    warnings: list[str] = field(default_factory=list)  # worth a WARNING in the log: data asked for but not got
     vendor: str | None = None  # the parser to use; None lets the import detect it (a WC zip's other files)
     note: str = ""  # for the per-feed summary line
+
+    def add(self, item: Input, *keys: str) -> None:
+        self.inputs.append(item)
+        self.targets[item.name] = keys
+
+    def cursor_after(self, unreadable: set[str] | frozenset[str] = frozenset()) -> str | None:
+        """The cursor to store once the import has committed, or None to keep the old one. A target whose data
+        could not be imported (`unreadable` input names) keeps its old value, so it is asked for again."""
+        held = {key for name in unreadable for key in self.targets.get(name, ())}
+        merged = {**self.base, **{k: v for k, v in self.advances.items() if k not in held}}
+        return dump_cursor(merged) if merged != self.base else None
+
+    @property
+    def cursor(self) -> str | None:
+        return self.cursor_after()
 
 
 def load_cursor(text: str | None) -> dict[str, Any]:
@@ -79,9 +105,20 @@ def utc_text(ts: datetime) -> str:
     return ts.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _time(value: Any) -> datetime | None:
+    try:
+        return parse_ts(value) if isinstance(value, str) and value else None
+    except ValueError:
+        return None
+
+
+def newest(fixes: list[dict]) -> datetime | None:
+    return max((f["ts"] for f in fixes), default=None)
+
+
 class FeedClient:
     """One vendor's live client. Subclasses set `vendor` and `roles` (the [feeds.<vendor>] settings that name
-    environment variables) and implement `_pull`."""
+    environment variables) and implement `_pull`, which fills a Pull target by target through `attempt`."""
 
     vendor = ""
     roles: tuple[str, ...] = ()
@@ -107,7 +144,7 @@ class FeedClient:
     def login_refused(self, exc: HttpError) -> FeedError | HttpError:
         """What a failed login raises: a clear "check credentials" error when the server refused them."""
         if exc.status in LOGIN_REFUSED:
-            return FeedError(f"{self.vendor}: the login was refused (HTTP {exc.status}): check {self.check}")
+            return CredentialsError(f"the login was refused (HTTP {exc.status}): check {self.check}")
         return exc
 
     def deployments(self) -> list[Deployment]:
@@ -132,45 +169,51 @@ class FeedClient:
             return None
         return start
 
-    def pull(self, cursor: str | None, now: datetime) -> Pull:
-        """Everything new since `cursor`. Any failure comes out as a FeedError with secrets masked, and without
-        the original exception chained (its text, or a request in its frame, could hold them)."""
+    def advance(self, pull: Pull, key: str, ts: datetime | None) -> None:
+        """Move `key` forward to `ts`; a time never moves back (an overlap re-reads older fixes)."""
+        if ts is None:
+            return
+        old = _time(pull.advances.get(key)) or _time(pull.base.get(key))
+        if old is None or ts > old:
+            pull.advances[key] = iso_z(ts)
+
+    def describe(self, exc: BaseException) -> str:
+        """An error's text with secrets masked; a refused login says which variables to check."""
+        if isinstance(exc, HttpError) and exc.status in AUTH_STATUS:
+            return f"the server refused the credentials (HTTP {exc.status}): check {self.check}"
+        if isinstance(exc, (FeedError, HttpError)):
+            return self.secrets.redact(str(exc))
+        return f"{type(exc).__name__}: {self.secrets.redact(str(exc))}"  # a malformed response
+
+    def attempt(self, pull: Pull, target: str, fn: Callable[[], None]) -> bool:
+        """Run one target's part of the pull. Its failure is listed in `pull.failures` and whatever it had added is
+        taken back, so the other targets still import and advance. Refused credentials (a 401, a refused login)
+        stop the whole pull: every target would fail the same way."""
+        inputs, advances = len(pull.inputs), dict(pull.advances)
         try:
-            return self._pull(load_cursor(cursor), now)
-        except FeedError as exc:
-            message = self.secrets.redact(str(exc))
-        except HttpError as exc:
-            if exc.status in AUTH_STATUS:
-                message = (f"{self.vendor}: the server refused the credentials (HTTP {exc.status}): check "
-                           f"{self.check}")
-            else:
-                message = f"{self.vendor}: {self.secrets.redact(str(exc))}"
-        except Exception as exc:  # a malformed response: say what, never with a secret in it
-            message = f"{self.vendor}: {type(exc).__name__}: {self.secrets.redact(str(exc))}"
+            fn()
+            return True
+        except Exception as exc:
+            if isinstance(exc, CredentialsError) or (isinstance(exc, HttpError) and exc.status == 401):
+                raise
+            for item in pull.inputs[inputs:]:
+                pull.targets.pop(item.name, None)
+            del pull.inputs[inputs:]
+            pull.advances = advances
+            pull.failures[target] = self.describe(exc)
+            return False
+
+    def pull(self, cursor: str | None, now: datetime) -> Pull:
+        """Everything new since `cursor`. A failure of the whole pull comes out as a FeedError with secrets masked,
+        and without the original exception chained (its text, or a request in its frame, could hold them)."""
+        pull = Pull(base=load_cursor(cursor))
+        try:
+            self._pull(pull, now)
+        except Exception as exc:
+            message = f"{self.vendor}: {self.describe(exc)}"
+        else:
+            return pull
         raise FeedError(message) from None
 
-    def _pull(self, cursor: dict[str, Any], now: datetime) -> Pull:
+    def _pull(self, pull: Pull, now: datetime) -> None:
         raise NotImplementedError
-
-
-def latest(fixes: list[dict], key: str | None = None) -> dict[str, str]:
-    """{tag (or `key` for all): ISO time of the newest fix}, for cursors."""
-    out: dict[str, datetime] = {}
-    for f in fixes:
-        k = key or f["tag"]
-        out[k] = max(out.get(k, f["ts"]), f["ts"])
-    return {k: iso_z(v) for k, v in out.items()}
-
-
-def advance(cursor: Mapping[str, Any], found: Mapping[str, str]) -> dict[str, Any]:
-    """The cursor moved forward to the newest times found; a time never moves back (an overlap re-reads older
-    fixes)."""
-    out = dict(cursor)
-    for key, value in found.items():
-        try:
-            older = parse_ts(out[key]) if isinstance(out.get(key), str) else None
-        except ValueError:
-            older = None
-        if older is None or parse_ts(value) > older:
-            out[key] = value
-    return out

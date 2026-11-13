@@ -8,7 +8,7 @@ import pytest
 from animalcentral.feeds.common import FeedError
 from animalcentral.feeds.kineis import API, TOKEN_URL, Client
 from animalcentral.vendors import kineis
-from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, team
+from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, pulled, team
 
 FIXTURES = Path(__file__).parent / "fixtures" / "vendors"
 SETTINGS = {"username_env": "KINEIS_USER", "password_env": "KINEIS_PASSWORD"}
@@ -128,7 +128,7 @@ def test_an_error_body_with_the_token_is_masked(httpx_mock):
                             json={"origin": "api", "type": "BAD_REQUEST", "code": "400",
                                   "msg": f"bad header Bearer {TOKENS[0]} for {SECRETS['USER']}"})
     with pytest.raises(FeedError) as err:
-        client().pull(None, NOW)
+        pulled(client())
     assert "BAD_REQUEST" in str(err.value) and TOKENS[0] not in str(err.value)
     assert_no_secret(str(err.value))
 
@@ -139,7 +139,7 @@ def test_paging_that_does_not_advance_fails(httpx_mock):
         httpx_mock.add_response(url=BULK, method="POST",
                                 json={"contents": [], "pageInfo": {"hasNextPage": True, "endCursor": "same"}})
     with pytest.raises(FeedError, match="no new endCursor"):
-        client().pull(None, NOW)
+        pulled(client())
 
 
 def test_no_kineis_deployments_asks_nothing(httpx_mock):

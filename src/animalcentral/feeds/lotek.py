@@ -12,7 +12,7 @@ import io
 from datetime import datetime
 from typing import Any
 
-from animalcentral.feeds.common import FeedClient, FeedError, Pull, advance, dump_cursor, latest, utc_text
+from animalcentral.feeds.common import FeedClient, FeedError, Pull, newest, utc_text
 from animalcentral.http import HttpError
 from animalcentral.team_import import Input
 from animalcentral.vendors import lotek
@@ -57,30 +57,32 @@ class Client(FeedClient):
             raise self.login_refused(exc) from None
         token = resp.json().get("access_token")
         if not token:
-            raise FeedError(f"lotek: the login answered without an access token: check {self.check}")
+            raise FeedError(f"the login answered without an access token: check {self.check}")
         self.secrets.add(token)
         return token
 
-    def _pull(self, cursor: dict[str, Any], now: datetime) -> Pull:
-        token, inputs, found = None, [], {}
-        devices = 0
-        for tag in self.tags():
-            start = self.window_start(cursor.get(tag), [d for d in self.deployments() if d.tag == tag], now)
-            if start is None:
-                continue  # every deployment of this device has ended
-            token = token or self._login()
-            resp = self.http.get(f"{BASE}/gps", params={"deviceId": tag, "dtStart": utc_text(start),
-                                                       "dtEnd": utc_text(now)},
-                                 headers={"Authorization": f"Bearer {token}"})
-            positions = resp.json()
-            if not isinstance(positions, list):
-                raise FeedError(f"lotek: gps for device {tag} did not return a list of positions")
-            devices += 1
-            if not positions:
-                continue
-            text = to_csv(rows(positions, tag))
-            inputs.append(Input(f"lotek:{tag}.csv", text.encode("utf-8"), True))
-            found.update(latest(lotek.parse(text).fixes, key=tag))
-        merged = advance(cursor, found)
-        note = f"{devices} devices asked, {len(inputs)} with positions"
-        return Pull(inputs, dump_cursor(merged) if merged != cursor else None, vendor="lotek", note=note)
+    def _device(self, pull: Pull, token: str, tag: str, start: datetime, now: datetime) -> None:
+        resp = self.http.get(f"{BASE}/gps", params={"deviceId": tag, "dtStart": utc_text(start),
+                                                   "dtEnd": utc_text(now)},
+                             headers={"Authorization": f"Bearer {token}"})
+        positions = resp.json()
+        if not isinstance(positions, list):
+            raise FeedError("gps did not return a list of positions")
+        if not positions:
+            return
+        text = to_csv(rows(positions, tag))
+        pull.add(Input(f"lotek:{tag}.csv", text.encode("utf-8"), True), tag)
+        self.advance(pull, tag, newest(lotek.parse(text).fixes))
+
+    def _pull(self, pull: Pull, now: datetime) -> None:
+        pull.vendor = "lotek"
+        windows = [(tag, self.window_start(pull.base.get(tag), [d for d in self.deployments() if d.tag == tag], now))
+                   for tag in self.tags()]
+        windows = [(tag, start) for tag, start in windows if start is not None]  # ended or not started: skip
+        if not windows:
+            pull.note = "no device to ask"
+            return
+        token = self._login()
+        for tag, start in windows:
+            self.attempt(pull, f"device {tag}", lambda tag=tag, start=start: self._device(pull, token, tag, start, now))
+        pull.note = f"{len(windows)} devices asked, {len(pull.inputs)} with positions"

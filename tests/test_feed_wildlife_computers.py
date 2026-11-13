@@ -126,13 +126,6 @@ def test_an_error_page_echoing_a_secret_is_redacted(httpx_mock):
     assert_no_secret(str(err.value))
 
 
-def test_a_corrupt_zip_fails_the_pull(httpx_mock):
-    httpx_mock.add_response(url=URL, method="POST", match_content=LIST_BODY, content=DEPLOYMENTS)
-    httpx_mock.add_response(url=URL, method="POST", content=b"<html>maintenance</html>")
-    with pytest.raises(FeedError, match="did not download as a zip"):
-        client().pull(json.dumps({"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}), NOW)
-
-
 def test_an_unexpected_listing_fails_loudly(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", content=b"<error>Invalid hash</error>")
     with pytest.raises(FeedError, match="returned <error>"):
@@ -144,3 +137,22 @@ def test_missing_credentials_name_the_variables_only():
         client(env={"WC_ACCESS_KEY": SECRETS["ACCESS"]})
     assert "set WC_SECRET_KEY in the environment" in str(err.value)
     assert_no_secret(str(err.value))
+
+
+def test_a_corrupt_zip_fails_only_its_deployment(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", match_content=LIST_BODY, content=DEPLOYMENTS)
+    httpx_mock.add_response(url=URL, method="POST", content=b"<html>maintenance</html>")
+    httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
+    pull = client().pull(None, NOW)
+    assert list(pull.failures) == ["deployment LH2024_B"] and "did not download as a zip" in str(pull.failures)
+    assert {i.name.split("!")[0] for i in pull.inputs} == {"wildlife_computers:LH2024_A.zip"}
+    assert json.loads(pull.cursor) == {"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
+
+
+def test_an_unreadable_member_holds_back_only_its_deployment_s_cursor(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", match_content=LIST_BODY, content=DEPLOYMENTS)
+    for _ in range(2):
+        httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
+    pull = client().pull(None, NOW)
+    bad = {i.name for i in pull.inputs if i.name.startswith("wildlife_computers:LH2024_B.zip!")}
+    assert json.loads(pull.cursor_after(bad)) == {"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}

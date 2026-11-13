@@ -7,7 +7,7 @@ import pytest
 from animalcentral.feeds.common import FeedError
 from animalcentral.feeds.lotek import BASE, Client
 from animalcentral.vendors import lotek
-from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, team
+from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, pulled, team
 
 SETTINGS = {"username_env": "LOTEK_USER", "password_env": "LOTEK_PASSWORD"}
 ENV = env(LOTEK_USER="USER", LOTEK_PASSWORD="PASSWORD")
@@ -104,7 +104,7 @@ def test_unauthorised_gives_a_clear_message_without_secrets(httpx_mock, status):
     add_login(httpx_mock)
     httpx_mock.add_response(status_code=status, text=f"token {TOKEN} for {SECRETS['USER']} expired")
     with pytest.raises(FeedError) as err:
-        client().pull(None, NOW)
+        pulled(client())
     assert "refused the credentials" in str(err.value) and "check LOTEK_USER and LOTEK_PASSWORD" in str(err.value)
     assert TOKEN not in str(err.value)
     assert_no_secret(str(err.value))
@@ -121,7 +121,7 @@ def test_server_errors_are_retried_and_a_token_in_an_error_is_masked(httpx_mock)
     httpx_mock.add_response(status_code=502)
     httpx_mock.add_response(status_code=400, text=f"bad request, Authorization: Bearer {TOKEN}")
     with pytest.raises(FeedError) as err:
-        client().pull(None, NOW)
+        pulled(client())
     assert "400" in str(err.value) and TOKEN not in str(err.value) and "***" in str(err.value)
 
 
@@ -129,10 +129,22 @@ def test_a_response_that_is_not_a_list_fails(httpx_mock):
     add_login(httpx_mock)
     httpx_mock.add_response(json={"Message": "An error has occurred."})
     with pytest.raises(FeedError, match="did not return a list"):
-        client().pull(None, NOW)
+        pulled(client())
 
 
 def test_a_deployment_that_has_not_started_is_not_asked_for(httpx_mock):
     future = ("45009", "lotek", datetime(2027, 3, 1, tzinfo=UTC), None)
     pull = client(future).pull(None, NOW)
     assert pull.inputs == [] and httpx_mock.get_requests() == []  # never a window that ends before it starts
+
+
+def test_one_failing_device_does_not_stop_the_others(httpx_mock):
+    add_login(httpx_mock)
+    httpx_mock.add_response(url=gps_url("45001", "2026-11-01T00:00:00Z", "2026-11-13T12:00:00Z"), status_code=404,
+                            text="No device 45001")
+    httpx_mock.add_response(url=gps_url("45002", "2026-11-01T00:00:00Z", "2026-11-13T12:00:00Z"),
+                            json=[position("2026-11-12T13:00:12", 35.4, -76.5, device=45002)])
+    pull = client(("45001", "lotek", ON, None), ("45002", "lotek", ON, None)).pull(None, NOW)
+    assert list(pull.failures) == ["device 45001"] and "404" in pull.failures["device 45001"]
+    assert [i.name for i in pull.inputs] == ["lotek:45002.csv"]
+    assert json.loads(pull.cursor) == {"45002": "2026-11-12T13:00:12Z"}  # the failed device keeps its cursor

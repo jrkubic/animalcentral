@@ -10,11 +10,10 @@ import hashlib
 import hmac
 import zipfile
 from datetime import datetime
-from typing import Any
 from urllib.parse import urlencode
 from xml.etree import ElementTree
 
-from animalcentral.feeds.common import FeedClient, FeedError, Pull, dump_cursor
+from animalcentral.feeds.common import FeedClient, FeedError, Pull
 from animalcentral.team_import import zip_inputs
 
 URL = "https://my.wildlifecomputers.com/services/"
@@ -36,7 +35,7 @@ def deployments(xml: bytes) -> list[dict[str, str | None]]:
     # a vendor's XML could do to us; defusedxml would add a dependency for no further protection here.
     root = ElementTree.fromstring(xml)
     if root.tag != "data":  # the layout is reconstructed from clients: fail loudly rather than pull nothing
-        raise FeedError(f"wildlife_computers: get_deployments returned <{root.tag}>, not <data>")
+        raise FeedError(f"get_deployments returned <{root.tag}>, not <data>")
     return [{"id": _text(d, "id"), "deploy_id": _text(d, "deploy_id"), "ptt": _text(d, "argos/ptt_decimal"),
              "last_update": _text(d, "last_update_date")} for d in root.findall("deployment")]
 
@@ -52,23 +51,26 @@ class Client(FeedClient):
             "X-Hash": sign(body, self.creds["secret_key"])})
         return resp.content
 
-    def _pull(self, cursor: dict[str, Any], now: datetime) -> Pull:
+    def _download(self, pull: Pull, d: dict[str, str | None], name: str) -> None:
+        data = self._post({"action": "download_deployment", "id": d["id"]})
+        try:
+            members = list(zip_inputs(f"wildlife_computers:{name}.zip", data))
+        except zipfile.BadZipFile:  # WC clients retry corrupt zips; this deployment's cursor stays, so we do too
+            raise FeedError(f"deployment {d['id']} did not download as a zip") from None
+        for item in members:
+            pull.add(item, d["id"])
+        if d["last_update"]:
+            pull.advances[d["id"]] = d["last_update"]
+
+    def _pull(self, pull: Pull, now: datetime) -> None:
         tags = set(self.tags())
         listed = deployments(self._post({"action": "get_deployments"}))
         mine = [d for d in listed if d["id"] and {d["ptt"], d["deploy_id"]} & tags]
-        seen, inputs, changed = dict(cursor), [], 0
+        changed = 0
         for d in mine:
             # No last_update_date: download every time (the import changes nothing when nothing changed).
-            if d["last_update"] and cursor.get(d["id"]) == d["last_update"]:
+            if d["last_update"] and pull.base.get(d["id"]) == d["last_update"]:
                 continue
-            data = self._post({"action": "download_deployment", "id": d["id"]})
-            name = f"wildlife_computers:{d['deploy_id'] or d['ptt'] or d['id']}.zip"
-            try:
-                inputs.extend(zip_inputs(name, data))
-            except zipfile.BadZipFile:  # WC clients retry corrupt zips; the cursor stays, so the next cycle does
-                raise FeedError(f"wildlife_computers: deployment {d['id']} did not download as a zip") from None
-            changed += 1
-            if d["last_update"]:
-                seen[d["id"]] = d["last_update"]
-        note = f"{changed} of {len(mine)} deployments changed ({len(listed)} on the account)"
-        return Pull(inputs, dump_cursor(seen) if seen != cursor else None, vendor=None, note=note)
+            name = d["deploy_id"] or d["ptt"] or d["id"]
+            changed += self.attempt(pull, f"deployment {name}", lambda d=d, name=name: self._download(pull, d, name))
+        pull.note = f"{changed} of {len(mine)} deployments changed ({len(listed)} on the account)"

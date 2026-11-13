@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from animalcentral import cli, watch
-from animalcentral.feeds.common import FeedError, Pull
+from animalcentral.feeds.common import FeedError, Pull, load_cursor
 from animalcentral.ops import get_cursor
 from animalcentral.team import load_team
 from animalcentral.team_import import Input, import_team
@@ -65,7 +65,10 @@ class Fake:
         if self.fail:
             raise self.fail
         data = self.data if self.data is not None else (FIXTURES / FILES[self.vendor]).read_bytes()
-        return Pull([Input(f"fake:{self.vendor}", data, True)], self.cursor, vendor=self.vendor, note="fake")
+        pull = Pull(base=load_cursor(cursor), vendor=self.vendor, note="fake")
+        pull.add(Input(f"fake:{self.vendor}", data, True), "at")
+        pull.advances["at"] = self.cursor
+        return pull
 
 
 def feed(client):
@@ -110,27 +113,28 @@ def test_a_failing_feed_is_recorded_and_the_others_still_run(db, team):
 
 @pytest.mark.db
 def test_the_cursor_moves_only_after_a_committed_import(db, team, monkeypatch):
-    key = "feed:watch-team:lotek"
+    def stored():
+        return load_cursor(get_cursor(db, "team", "feed:watch-team:lotek")).get("at")
     cycle(db, team, Fake("lotek", cursor="first"))
-    assert get_cursor(db, "team", key) == "first"
+    assert stored() == "first"
     # the pull fails: the cursor stays
     cycle(db, team, Fake("lotek", cursor="second", fail=FeedError("lotek: boom")))
-    assert get_cursor(db, "team", key) == "first"
+    assert stored() == "first"
     # the pulled data cannot be read: the cursor stays, and the run says why
     result, _ = cycle(db, team, Fake("lotek", cursor="third", data=b"Device ID,Latitude\n1,2\n"))
-    assert get_cursor(db, "team", key) == "first" and result.failed
+    assert stored() == "first" and result.failed
     assert "could not be read" in runs(db, "feed:lotek")[-1]["message"]
     # the import itself fails: the cursor stays
     def broken(*args, **kw):
         raise RuntimeError("database went away")
     monkeypatch.setattr(watch, "import_inputs", broken)
     result, _ = cycle(db, team, Fake("lotek", cursor="fourth"))
-    assert get_cursor(db, "team", key) == "first" and result.failed
+    assert stored() == "first" and result.failed
     monkeypatch.undo()
     # the next good pull asks from the cursor that was kept
     retry = Fake("lotek", cursor="fifth")
     cycle(db, team, retry)
-    assert retry.asked == ["first"] and get_cursor(db, "team", key) == "fifth"
+    assert retry.asked == ['{"at": "first"}'] and stored() == "fifth"
 
 
 @pytest.mark.db
@@ -302,3 +306,23 @@ def test_fixes_committed_by_a_feed_that_then_failed_still_mark_the_tiles_stale(d
     assert failed.failed and failed.tiles == "tiles refresh due after 13:00 UTC"
     retry, _ = cycle(db, team, Fake("lotek"), now=T0 + 2 * HOUR)  # stored already: nothing new, but still stale
     assert retry.new == 0 and retry.tiles == "tiles refreshed"
+
+
+class Partial:
+    """A client whose pull has one good target and one that failed."""
+    vendor = "lotek"
+
+    def pull(self, cursor, now):
+        data = (FIXTURES / FILES["lotek"]).read_bytes()
+        return Pull([Input("fake:good", data, True)], base={"old": "x"}, advances={"good": "2026-11-12T00:00:00Z"},
+                    targets={"fake:good": ("good",)}, failures={"device 45002": "HTTP 404"}, vendor="lotek")
+
+
+@pytest.mark.db
+def test_a_partly_failed_pull_imports_what_succeeded_and_fails_the_run(db, team):
+    result, lines = cycle(db, team, Partial())
+    assert get_cursor(db, "team", "feed:watch-team:lotek") == '{"good": "2026-11-12T00:00:00Z", "old": "x"}'
+    assert result.failed and result.feeds[0].new == 3
+    run = runs(db, "feed:lotek")[0]
+    assert run["status"] == "failed" and "device 45002: HTTP 404" in run["message"] and "3 fixes" in run["message"]
+    assert "device 45002: HTTP 404" in lines[0]

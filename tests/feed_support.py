@@ -32,3 +32,12 @@ def env(**names: str) -> dict[str, str]:
 def assert_no_secret(text: str) -> None:
     for value in SECRETS.values():
         assert value not in text, f"secret {value!r} leaked into {text!r}"
+
+
+def pulled(client, cursor=None):
+    """A pull, raising its per-target failures as one FeedError, for tests about how a failure reads."""
+    from animalcentral.feeds.common import FeedError
+    pull = client.pull(cursor, NOW)
+    if pull.failures:
+        raise FeedError("; ".join(f"{target}: {why}" for target, why in pull.failures.items()))
+    return pull

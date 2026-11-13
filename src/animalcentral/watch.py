@@ -23,7 +23,7 @@ from typing import Any, Callable, Protocol
 import psycopg
 
 from animalcentral.feeds import CLIENTS, make_http
-from animalcentral.feeds.common import FeedError, Pull
+from animalcentral.feeds.common import FeedError, Pull, load_cursor
 from animalcentral.http import Http
 from animalcentral.mapping import map_source
 from animalcentral.mappers.common import parse_ts
@@ -108,9 +108,15 @@ class Replay:
         digest = hashlib.sha1()
         for i in self.inputs:
             digest.update(i.name.encode() + b"\0" + (i.data or b"") + b"\0")
-        if cursor == digest.hexdigest():
-            return Pull(note="replay: no file changed")
-        return Pull(self.inputs, digest.hexdigest(), vendor=self.vendor, note=f"replay of {len(self.inputs)} files")
+        pull = Pull(base=load_cursor(cursor), vendor=self.vendor)
+        if pull.base.get("files") == digest.hexdigest():
+            pull.note = "replay: no file changed"
+            return pull
+        for item in self.inputs:
+            pull.add(item, "files")
+        pull.advances["files"] = digest.hexdigest()
+        pull.note = f"replay of {len(self.inputs)} files"
+        return pull
 
 
 def replay_feeds(team: Team, folder: Path) -> list[Feed]:
@@ -163,16 +169,21 @@ def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle
         pull = client.pull(get_cursor(conn, SOURCE, feed.cursor_key), now)
         results = import_inputs(conn, team, pull.inputs, run_id, vendor=pull.vendor) if pull.inputs else []
         unreadable = [r for r in results if r.error and not r.ignored]
-        if unreadable:  # the cursor stays, so the same data is asked for again
-            raise FeedError(f"{feed.vendor}: {len(unreadable)} pulled files could not be read: "
-                            f"{unreadable[0].name}: {unreadable[0].error}")
-        if pull.cursor is not None:
-            set_cursor(conn, SOURCE, feed.cursor_key, pull.cursor)  # only now: the import has committed
+        # Only now, after the import has committed; a target that failed, or whose data could not be read, keeps
+        # its old value, so it is asked for again next cycle.
+        cursor = pull.cursor_after({r.name for r in unreadable})
+        if cursor is not None:
+            set_cursor(conn, SOURCE, feed.cursor_key, cursor)
             conn.commit()
         used = [r for r in results if not r.ignored]
         result.files, result.fixes = len(used), sum(r.fixes for r in used)
         result.new, result.unresolved = sum(r.new for r in used), sum(r.unresolved for r in used)
         result.message = pull.note
+        problems = [f"{target}: {why}" for target, why in pull.failures.items()]
+        problems += [f"{r.name}: could not be read: {r.error}" for r in unreadable]
+        if problems:  # the run fails and lists them; what the other targets brought is stored
+            raise FeedError(f"{len(problems)} failed ({'; '.join(problems)}); imported {result.fixes} fixes "
+                            f"({result.new} new) from the rest")
         return result.fixes, result.unresolved, f"new={result.new}" + (f"; {pull.note}" if pull.note else "")
 
     error = _record(conn, f"feed:{feed.vendor}", pull_and_import, cycle)

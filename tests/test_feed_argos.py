@@ -9,7 +9,7 @@ import pytest
 from animalcentral.feeds.argos import URL, Client, unwrap
 from animalcentral.feeds.common import FeedError
 from animalcentral.vendors import argos
-from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, team
+from tests.feed_support import NOW, SECRETS, UTC, assert_no_secret, env, http, pulled, team
 
 FIXTURES = Path(__file__).parent / "fixtures" / "vendors"
 SETTINGS = {"username_env": "ARGOS_USER", "password_env": "ARGOS_PASSWORD"}
@@ -104,14 +104,14 @@ def test_error_3_is_a_credentials_message_without_secrets(httpx_mock):
 def test_other_payload_errors_fail_the_pull(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", content=soap(errors(("2", "max response reached"))))
     with pytest.raises(FeedError, match="ArgosWS error 2: max response reached"):
-        client().pull(None, NOW)
+        pulled(client())
 
 
 @pytest.mark.parametrize("status", [401, 403])
 def test_http_auth_errors_say_what_to_check(httpx_mock, status):
     httpx_mock.add_response(url=URL, method="POST", status_code=status, text=SECRETS["PASSWORD"])
     with pytest.raises(FeedError) as err:
-        client().pull(None, NOW)
+        pulled(client())
     assert "check ARGOS_USER and ARGOS_PASSWORD" in str(err.value)
     assert_no_secret(str(err.value))
 
@@ -128,7 +128,7 @@ def test_a_soap_fault_echoing_the_request_is_redacted(httpx_mock):
              "</soap:Reason></soap:Fault></soap:Body></soap:Envelope>")
     httpx_mock.add_response(url=URL, method="POST", status_code=400, text=fault)
     with pytest.raises(FeedError) as err:
-        client().pull(None, NOW)
+        pulled(client())
     assert_no_secret(str(err.value))
     assert "***" in str(err.value)
 
@@ -143,3 +143,13 @@ def test_unwrap_decodes_entities_and_cdata():
     assert unwrap('<return>"a";"b&amp;c"&#13;\n</return>') == '"a";"b&c"\r\n'
     assert unwrap("<ns:return><![CDATA[\"x\";\"<y>\"]]></ns:return>") == '"x";"<y>"'
     assert re.sub(r"\s", "", unwrap(f"<return>{escape(errors(('4', 'none')))}</return>")) == ""
+
+
+def test_one_failing_platform_does_not_stop_the_others(httpx_mock):
+    two = [("171001", "argos", ON, None), ("171002", "argos", ON, None)]
+    httpx_mock.add_response(url=URL, method="POST", content=soap(errors(("2", "max response reached"))))
+    httpx_mock.add_response(url=URL, method="POST", content=soap(CSV.replace('"171001"', '"171002"')))
+    pull = client(*two).pull(None, NOW)
+    assert list(pull.failures) == ["platform:171001"] and "max response" in pull.failures["platform:171001"]
+    assert [i.name for i in pull.inputs] == ["argos:platform:171002.csv"]
+    assert json.loads(pull.cursor) == {"platform:171002": "2026-11-04T01:30:40Z"}
