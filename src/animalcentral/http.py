@@ -85,9 +85,8 @@ class Http:
                                     "followed for this client", resp.status_code)
                 if resp.status_code not in RETRY_STATUS:
                     if resp.status_code >= 400:
-                        raise HttpError(
-                            f"{method} {resp.url} returned {resp.status_code}: {self.redact(resp.text)[:200]}", resp.status_code
-                        )
+                        body = self.redact(resp.text)[:200]
+                        raise HttpError(f"{method} {resp.url} returned {resp.status_code}: {body}", resp.status_code)
                     return resp
                 if attempt == self._retries:
                     raise HttpError(
