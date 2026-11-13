@@ -196,15 +196,17 @@ group by e.study_uid, e.scientific_name, e.geom;
 -- How many fixes fall in each grid cell, for the density (heatmap) layer that replaces tracks when zoomed out:
 -- at regional zoom 16M fixes paint the coast solid as lines. Cells are 8 screen pixels wide at the top zoom of
 -- their band (band 3: z0-3, ~78 km; band 5: z4-5, ~20 km; band 7: z6-7, ~4.9 km; band 9: z8-10, ~1.2 km) and
--- keep source, species and year, so the page's filters still apply. Same fixes as the tracks and receivers: no QC-flagged fixes, no
--- deployment records, no light-level geolocator fixes (only good to ~150 km).
+-- keep source, species and year (UTC), so the page's filters still apply. Same fixes as the tracks and receivers:
+-- no QC-flagged fixes, no deployment records, no light-level geolocator fixes (only good to ~150 km). Unlike
+-- tiles.tracks, a deployment's lone fix still counts (it is a place an animal was, even if there is no line).
+-- t_end is the year's last second, inclusive like the tracks' t_end, so "From year" does not take the year before.
 drop materialized view if exists tiles.event_density;
 create materialized view tiles.event_density as
 select md5(concat_ws('|', c.band, c.source, coalesce(c.scientific_name, '<null>'), c.yr, ST_AsEWKB(c.geom)::text))
          as uid,
        c.band, c.source, c.scientific_name,
        extract(epoch from make_date(c.yr, 1, 1))::bigint as t_start,
-       extract(epoch from make_date(c.yr + 1, 1, 1))::bigint as t_end,
+       extract(epoch from make_date(c.yr + 1, 1, 1))::bigint - 1 as t_end,
        c.n, c.geom
 from (
   -- Band 9 is counted from the fixes; bands 7, 5 and 3 re-bin band 9's cells instead of 18M fixes again. A
@@ -212,7 +214,7 @@ from (
   with fine as (
     select p.source, p.scientific_name, p.yr, count(*)::int as n,
            ST_SnapToGrid(p.g, 8 * tiles.pixel(9))::geometry(Point, 3857) as geom
-    from (select e.source, e.scientific_name, extract(year from e.ts)::int as yr, tiles.to_mercator(e.geom) as g
+    from (select e.source, e.scientific_name, extract(year from e.ts at time zone 'UTC')::int as yr, tiles.to_mercator(e.geom) as g
           from canonical.event e
           where e.sensor_type not in ('deployment', 'light-level')
             and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])) p
@@ -228,7 +230,12 @@ from (
 
 -- unique indexes let Martin's views be refreshed concurrently (no read lock)
 create unique index if not exists event_density_uid_idx on tiles.event_density (uid);
-create index if not exists event_density_geom_idx on tiles.event_density using gist (geom);
+-- one spatial index per band: a low-zoom tile covers most of the coast, and a shared index would hand it every
+-- fine cell there only for the band filter to drop them (a seq scan of ~1M rows, ~100 ms, per tile)
+create index if not exists event_density_b3_idx on tiles.event_density using gist (geom) where band = 3;
+create index if not exists event_density_b5_idx on tiles.event_density using gist (geom) where band = 5;
+create index if not exists event_density_b7_idx on tiles.event_density using gist (geom) where band = 7;
+create index if not exists event_density_b9_idx on tiles.event_density using gist (geom) where band = 9;
 create unique index if not exists tracks_uid_idx on tiles.tracks (uid);
 create index if not exists tracks_geom_idx on tiles.tracks using gist (geom);
 create unique index if not exists receiver_detections_uid_idx on tiles.receiver_detections (uid);
@@ -268,16 +275,27 @@ returns bytea language sql stable parallel safe as $fn$
   ) t where t.geom is not null
 $fn$;
 
--- The page fades density out by zoom 10, so nothing is served above that.
+-- The page fades density out by zoom 10, so nothing is served above that. One branch per band, each naming its
+-- band as a literal, so the planner can use that band's partial index; the z guards leave one branch running.
 create or replace function tiles.event_density_mvt(z integer, x integer, y integer)
 returns bytea language sql stable parallel safe as $fn$
   select coalesce(ST_AsMVT(t, 'event_density', 4096, 'geom'), ''::bytea) from (
     -- no uid: a unique string per cell would be most of the tile, and density is not clickable
     select d.source, d.scientific_name, d.t_start, d.t_end, d.n,
            ST_AsMVTGeom(d.geom, ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
-    from tiles.event_density d
-    where z <= 10 and d.band = case when z <= 3 then 3 when z <= 5 then 5 when z <= 7 then 7 else 9 end
-      and d.geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+    from (
+      select * from tiles.event_density where z <= 3 and band = 3
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 4 and 5 and band = 5
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 6 and 7 and band = 7
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 8 and 10 and band = 9
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+    ) d
   ) t where t.geom is not null
 $fn$;
 

@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,7 +11,7 @@ from animalcentral.api import WEB_DIR, app
 from animalcentral.canonical import write
 from animalcentral.mappers.common import Mapped
 from animalcentral.qc import run_qc
-from tests.factories import event, study, track
+from tests.factories import T0, event, study, track
 
 ROOT = Path(__file__).resolve().parents[1]
 MARTIN_YAML = (ROOT / "martin" / "martin.yaml").read_text()
@@ -194,8 +195,7 @@ def test_date_filter_properties_are_whole_numbers(db):
 def test_density_counts_the_fixes_the_map_draws(db):
     write(db, Mapped(study=[study("s1", "atn")]))
     m, dep = track()
-    m.event += [event(f"e{i}", dep, -75.0 + i * 0.001, 35.0, minutes=10 * i) for i in range(5)]  # 2020
-    m.event += [event("next-year", dep, -75.0, 35.0, minutes=60 * 24 * 365)]  # 2021
+    m.event += [event(f"e{i}", dep, -75.0 + i * 0.001, 35.0, minutes=10 * i) for i in range(5)]
     m.event += [event("rx", dep, -75.5, 35.5, sensor="acoustic", lc="receiver")]  # detections count too
     m.event += [event("dep", dep, -75.0, 35.0, sensor="deployment", lc="user"),  # left out, as on the map
                 event("geo", dep, -75.0, 35.0, sensor="light-level", lc=None),
@@ -204,25 +204,48 @@ def test_density_counts_the_fixes_the_map_draws(db):
     db.commit()
     run_qc(db)
     rows = db.execute("select band, sum(n) as n from tiles.event_density group by band order by band").fetchall()
-    assert rows == [{"band": 3, "n": 7}, {"band": 5, "n": 7}, {"band": 7, "n": 7}, {"band": 9, "n": 7}]
+    assert rows == [{"band": 3, "n": 6}, {"band": 5, "n": 6}, {"band": 7, "n": 6}, {"band": 9, "n": 6}]
+
+
+@pytest.mark.db
+def test_density_years_are_utc_and_inclusive(db):
+    # One fix 30 minutes before 2021 UTC and one 30 minutes after. In New York both are 2020 local time; the
+    # page filters by UTC years, so the view must bin by UTC whatever the refreshing session's time zone.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    eve = (datetime(2020, 12, 31, 23, 30, tzinfo=timezone.utc) - T0).total_seconds() / 60
+    m.event += [event("eve", dep, -75.0, 35.0, minutes=eve), event("day", dep, -75.01, 35.0, minutes=eve + 60)]
+    write(db, m)
+    db.commit()
+    db.execute("set time zone 'America/New_York'")
+    try:
+        run_qc(db)
+    finally:
+        db.execute("set time zone 'UTC'")
     years = db.execute("select t_start, t_end, sum(n) as n from tiles.event_density where band = 9 "
-                       "and scientific_name is not null and n > 0 group by 1, 2 order by 1").fetchall()
-    assert [(r["t_start"], r["t_end"]) for r in years][:2] == [(1577836800, 1609459200), (1609459200, 1640995200)]
+                       "group by 1, 2 order by 1").fetchall()
+    y2020, y2021 = 1577836800, 1609459200  # 2020-01-01 and 2021-01-01 UTC
+    # t_end is the year's last second, like a track's last fix: "From 2021" (t_end >= y2021) drops 2020
+    assert [(r["t_start"], r["t_end"], r["n"]) for r in years] == [(y2020, y2021 - 1, 1), (y2021, 1640995199, 1)]
+
+
+def density_tile(db, z, x, y, band):
+    """A density tile built straight from one band of tiles.event_density."""
+    return bytes(db.execute(
+        "select coalesce(ST_AsMVT(t, 'event_density', 4096, 'geom'), '') as t from (select source, scientific_name, "
+        "t_start, t_end, n, ST_AsMVTGeom(geom, ST_TileEnvelope(%s, %s, %s), 4096, 64, true) as geom "
+        "from tiles.event_density where band = %s) t where t.geom is not null", (z, x, y, band)).fetchone()["t"])
 
 
 @pytest.mark.db
 def test_density_tiles_use_the_band_for_their_zoom(tile_data, db):
-    def cells(z, x, y):
-        return db.execute("select count(*) as n from tiles.event_density d where d.band = %s and d.geom && "
-                          "ST_TileEnvelope(%s, %s, %s, margin => 64.0 / 4096)", ({3: 3, 5: 5, 7: 7, 9: 9}[z], z, x, y)
-                          ).fetchone()["n"]
-    for z, x, y in [(3, 2, 3), (5, 9, 12), (7, 37, 50), (9, 149, 202)]:
-        tile = tile_data("event_density", z, x, y)
-        assert mvt_has(tile, "event_density", {"n"}) and cells(z, x, y) > 0, z
-    # finer cells at higher zoom: the fixture's 60 fixes along 1.2 degrees share fewer cells at z3 than at z7
-    n3 = db.execute("select count(*) as n from tiles.event_density where band = 3").fetchone()["n"]
-    n7 = db.execute("select count(*) as n from tiles.event_density where band = 7").fetchone()["n"]
-    assert n3 < n7
+    # every zoom either side of each band edge serves exactly that band's cells
+    for z, x, y, band in [(3, 2, 3, 3), (4, 4, 6, 5), (5, 9, 12, 5), (6, 18, 25, 7), (7, 37, 50, 7),
+                          (8, 74, 101, 9), (10, 298, 405, 9)]:
+        expected = density_tile(db, z, x, y, band)
+        assert mvt_has(expected, "event_density", {"n"}) and tile_data("event_density", z, x, y) == expected, z
+    # the bands really differ: the fixture's 60 fixes along 1.2 degrees share fewer cells at band 3 than band 9
+    n = {r["band"]: r["n"] for r in db.execute("select band, count(*) as n from tiles.event_density group by band")}
+    assert n[3] < n[5] < n[7] < n[9]
     assert tile_data("event_density", 11, 597, 811) == b""  # the page has faded density out by then
     assert tile_data("tracks", 11, 597, 811) != b""  # (that tile does hold the fixture)
-

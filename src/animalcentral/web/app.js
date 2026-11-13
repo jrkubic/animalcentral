@@ -227,6 +227,8 @@ map.on("load", async () => {
   map.addLayer({ id: "density", type: "heatmap", source: "density", "source-layer": "event_density", maxzoom: 11,
     paint: {
       // A cell can hold one fix or a million: weigh by log so one busy colony does not wash out everything else.
+      // Cells are split by source, species and year (so the filters work), and each piece adds its own weight:
+      // places with many species-years read hotter than one huge single-species colony. Accepted for now.
       // Tuned on the 18.7M-fix pilot load so hotspots (Delmarva, the NC capes, Florida) stand out unsaturated.
       "heatmap-weight": ["interpolate", ["linear"], ["ln", ["+", 1, ["get", "n"]]], 0, 0, 14, 1],
       // Finer cells hold fewer fixes each, so intensity rises with zoom to keep the heat equally strong.
@@ -241,7 +243,7 @@ map.on("load", async () => {
     // Thin and see-through when zoomed out, where thousands of tracks overlap; full weight from zoom 9.
     paint: { "line-color": COLOR,
              "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.4, 6, 0.7, 9, 1.2],
-             "line-opacity": ["interpolate", ["linear"], ["zoom"], 3, 0.35, 6, 0.5, 9, 0.75] } });
+             "line-opacity": TRACK_OPACITY } });
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
