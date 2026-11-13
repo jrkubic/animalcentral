@@ -41,6 +41,8 @@ def map_deployment(key: str, p: dict) -> Mapped:
               "sensor_type": VENDOR_SENSOR[p["vendor"]]}],
         deployment=[{"uid": deployment_uid(key), "individual_uid": ind_uid, "tag_uid": tag_uid,
                      "deploy_on": parse_ts(p["deploy_on"]), "deploy_off": parse_ts(p.get("deploy_off"))}],
+        # the team file is the whole truth about these rows: a deploy_off taken out of it must clear here too
+        overwrite={"individual", "tag", "deployment"},
     )
 
 

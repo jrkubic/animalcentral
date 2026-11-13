@@ -332,3 +332,12 @@ def test_a_repositioned_fix_updates_in_place(db, run, tmp_path, name, old, new):
     assert count(db, "raw.record where kind = 'fix'") == n and re.search(r"new=1\b", result.output)
     lat = float(new.replace('"', "").replace(";", ",").split(",")[0])
     assert count(db, f"canonical.event where ST_Y(geom) = {lat}") == 1
+
+
+@pytest.mark.db
+def test_removing_deploy_off_clears_it(db, run):
+    assert run().exit_code == 0
+    dep = "canonical.deployment where uid like '%:T1:%'"
+    assert db.execute(f"select deploy_off from {dep}").fetchone()["deploy_off"] is not None
+    assert run(team=TEAM.replace("deploy_off = 2016-08-01T00:00:00Z\n", "")).exit_code == 0
+    assert db.execute(f"select deploy_off from {dep}").fetchone()["deploy_off"] is None

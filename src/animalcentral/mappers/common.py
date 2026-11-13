@@ -18,10 +18,13 @@ class Mapped:
     tag: list[Row] = field(default_factory=list)
     deployment: list[Row] = field(default_factory=list)
     event: list[Row] = field(default_factory=list)
+    # Parent tables whose rows are authoritative: written as given (a None clears a stored value) instead of merged.
+    overwrite: set[str] = field(default_factory=set)
 
     def extend(self, other: "Mapped") -> None:
         for name in ("study", "individual", "tag", "deployment", "event"):
             getattr(self, name).extend(getattr(other, name))
+        self.overwrite |= other.overwrite
 
 
 _BLANK = {"", "nan", "nat", "none", "null"}

@@ -21,10 +21,10 @@ DEFAULTS = {"taxa": [], "redistributable": True}
 MERGED = {"individual", "tag", "deployment"}
 
 
-def _upsert_sql(table: str) -> str:
+def _upsert_sql(table: str, merge: bool) -> str:
     cols = COLUMNS[table]
     values = ", ".join("ST_GeomFromText(%s, 4326)" if c in GEOMETRY_COLUMNS else "%s" for c in cols)
-    if table in MERGED:
+    if merge:
         new = {c: f"coalesce(excluded.{c}, t.{c})" for c in cols[1:]}
     else:
         new = {c: f"excluded.{c}" for c in cols[1:]}
@@ -39,9 +39,9 @@ def _upsert_sql(table: str) -> str:
     )
 
 
-def _dedupe(table: str, rows: list[dict]) -> list[dict]:
-    """One row per uid. Parent tables merge: per column, the last non-None value wins."""
-    if table not in MERGED:
+def _dedupe(rows: list[dict], merge: bool) -> list[dict]:
+    """One row per uid. Merged parent tables: per column, the last non-None value wins."""
+    if not merge:
         return list({row["uid"]: row for row in rows}.values())
     merged: dict[str, dict] = {}
     for row in rows:
@@ -55,7 +55,10 @@ def _dedupe(table: str, rows: list[dict]) -> list[dict]:
 def write(conn: psycopg.Connection, mapped: Mapped) -> None:
     with conn.cursor() as cur:
         for table in ORDER:
-            unique = _dedupe(table, getattr(mapped, table))
+            # A source that owns its parent rows outright (a team file) writes them as given, so a deploy_off
+            # removed from the file is cleared here too.
+            merge = table in MERGED and table not in mapped.overwrite
+            unique = _dedupe(getattr(mapped, table), merge)
             if unique:
                 params = [tuple(row.get(c, DEFAULTS.get(c)) for c in COLUMNS[table]) for row in unique]
-                cur.executemany(_upsert_sql(table), params)
+                cur.executemany(_upsert_sql(table, merge), params)

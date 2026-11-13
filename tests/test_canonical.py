@@ -77,3 +77,17 @@ def test_parent_rows_merge_within_batch(db):
     write(db, m)
     db.commit()
     assert db.execute("select deploy_on from canonical.deployment").fetchone()["deploy_on"] == later
+
+
+
+def test_tables_marked_overwrite_replace_known_values_with_null(db):
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.deployment[0]["deploy_off"] = T0
+    write(db, m)
+    m.deployment[0]["deploy_off"] = None
+    write(db, m)  # merged: a blank does not erase a known value
+    assert db.execute("select deploy_off from canonical.deployment").fetchone()["deploy_off"] == T0
+    m.overwrite = {"deployment"}
+    write(db, m)  # authoritative: the row is written as given
+    assert db.execute("select deploy_off from canonical.deployment").fetchone()["deploy_off"] is None
