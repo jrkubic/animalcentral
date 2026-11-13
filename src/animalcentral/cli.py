@@ -148,7 +148,9 @@ def ingest(
         False, "--accept-licenses", help="Accept each Movebank study's license on your account so its data can be "
         "downloaded (stored in ops.accepted_license). Without it, studies that need a license are listed as skipped."),
     limit: int | None = typer.Option(None, help="Cap events per source, for trial runs."),
-    max_locations: int = typer.Option(250_000, help="Movebank: skip studies with more deployed locations than this."),
+    max_locations: int = typer.Option(10_000_000, help="Movebank: skip studies with more deployed locations than this."),
+    window_over: int = typer.Option(250_000, help="Movebank: fetch studies with more deployed locations than this "
+                                    "one calendar month at a time."),
 ) -> None:
     """Fetch from sources into the raw store, then map and run QC. Neither --catalog nor --events means both."""
     names = _sources(source)
@@ -169,7 +171,7 @@ def ingest(
                 _step(conn, name, "catalog",
                       lambda run_id, skips: (module.ingest_catalog(conn, http, run_id, skips=skips), 0), run_ids)
             if do_events:
-                extra = {"max_locations": max_locations} if name == "movebank" else {}
+                extra = {"max_locations": max_locations, "window_over": window_over} if name == "movebank" else {}
                 _step(conn, name, "events", lambda run_id, skips: (module.ingest_events(
                     conn, http, run_id, limit=limit, accept_licenses=accept_licenses, skips=skips, **extra), 0),
                     run_ids)

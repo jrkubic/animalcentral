@@ -7,20 +7,28 @@ import pytest
 from fastapi.testclient import TestClient
 
 from animalcentral.api import WEB_DIR, app
+from animalcentral.canonical import write
+from animalcentral.mappers.common import Mapped
+from animalcentral.qc import run_qc
+from tests.factories import event, study, track
 
 ROOT = Path(__file__).resolve().parents[1]
 MARTIN_YAML = (ROOT / "martin" / "martin.yaml").read_text()
 
 
-def martin_sources() -> dict[str, dict[str, str]]:
-    """{source: {property: type}} read from martin.yaml (flow-style `properties:` lines)."""
-    out, current = {}, None
-    for line in MARTIN_YAML.splitlines():
-        if m := re.match(r"^    (\w+):\s*$", line):
-            current = m.group(1)
-        elif current and (m := re.match(r"^\s+properties:\s*\{(.*)\}\s*$", line)):
-            out[current] = dict(p.strip().split(": ") for p in m.group(1).split(","))
-    return out
+def martin_functions() -> dict[str, str]:
+    """{source id: SQL function} from martin.yaml's `functions:` block."""
+    return dict(re.findall(r"^    (\w+):\n      schema: tiles\n      function: (\w+)$", MARTIN_YAML, re.M))
+
+
+# What each tile function puts on its features. The click handler needs uid / study_uid; the page's filters need
+# source, taxa or scientific_name, access and t_start / t_end.
+TILE_PROPS = {
+    "study_footprints": {"uid", "source", "title", "access", "taxa", "t_start", "t_end"},
+    "tracks": {"uid", "study_uid", "source", "scientific_name", "sensor_type", "t_start", "t_end", "n_points"},
+    "receiver_detections": {"uid", "study_uid", "source", "scientific_name", "n_detections", "n_individuals",
+                            "t_start", "t_end"},
+}
 
 
 def test_page_and_static_files_are_served():
@@ -54,12 +62,14 @@ def test_script_parses():
 
 
 def test_martin_declares_the_three_sources():
-    assert set(martin_sources()) == {"study_footprints", "tracks", "receiver_detections"}
+    assert martin_functions() == {"study_footprints": "study_footprints_mvt", "tracks": "tracks_mvt",
+                                  "receiver_detections": "receiver_detections_mvt"}
+    assert "tables:" not in MARTIN_YAML  # Martin's table queries return empty tiles at the antimeridian
 
 
 def test_script_source_layers_are_the_martin_sources():
     js = (WEB_DIR / "app.js").read_text()
-    assert set(re.findall(r'"source-layer": "(\w+)"', js)) == set(martin_sources())
+    assert set(re.findall(r'"source-layer": "(\w+)"', js)) == set(martin_functions())
 
 
 def test_martin_tile_cache_is_off():
@@ -67,27 +77,112 @@ def test_martin_tile_cache_is_off():
     assert re.search(r"^cache_size_mb:\s*0\s*(#.*)?$", MARTIN_YAML, re.M)
 
 
-def test_click_targets_have_the_study_uid_property():
-    sources = martin_sources()
-    assert "uid" in sources["study_footprints"]
-    assert "study_uid" in sources["tracks"] and "study_uid" in sources["receiver_detections"]
+def test_page_reads_the_properties_the_tiles_carry():
+    js = (WEB_DIR / "app.js").read_text()
+    used = set(re.findall(r'\["get", "(\w+)"\]', js)) | set(re.findall(r"properties\.(\w+)", js))
+    assert used <= set().union(*TILE_PROPS.values()), used - set().union(*TILE_PROPS.values())
 
 
-PG_TYPES = {"text": "text", "int8": "bigint", "int4": "integer"}
+def mvt_has(tile: bytes, layer: str, keys: set[str]) -> bool:
+    """True if the MVT has `layer` and every key. Names and keys are length-prefixed strings in fields 1 and 3,
+    so this cannot be fooled by one key being a substring of another (uid / study_uid)."""
+    def field(tag: int, s: str) -> bytes:
+        return bytes([tag, len(s)]) + s.encode()
+    return field(0x0A, layer) in tile and all(field(0x1A, k) in tile for k in keys)
+
+
+@pytest.fixture
+def tile_data(db):
+    # A footprint, a track and a receiver, all around -75, 35.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    # The track zig-zags ~1.8 tile units at zoom 5 (~490 m in web mercator) every step: snapping to the tile grid
+    # alone keeps every zig-zag; the pre-simplified copy (tolerance ~1.2 km at z5) drops them.
+    m.event += [event(f"e{i:02d}", dep, -75.0 + i * 0.02, 35.0 + (i % 2) * 0.004, minutes=60 * i) for i in range(60)]
+    m.event += [event("rx", dep, -75.5, 35.5, sensor="acoustic", lc="receiver")]
+    write(db, m)
+    db.commit()
+    run_qc(db)  # refreshes the tile views
+
+    def tile(source, z, x, y):
+        fn = martin_functions()[source]
+        return bytes(db.execute(f"select tiles.{fn}(%s, %s, %s) as t", (z, x, y)).fetchone()["t"])
+    return tile
 
 
 @pytest.mark.db
-def test_tile_properties_match_the_views_and_cover_the_filters(db):
-    # Declared properties must be real columns of the declared type, so Martin's catalog and the page's
-    # filters agree. The date filters compare t_start/t_end as numbers: they break silently if these drift.
-    for name, props in martin_sources().items():
-        cols = {r["name"]: r["type"] for r in db.execute(
+def test_every_tile_function_carries_its_properties(tile_data):
+    for source, props in TILE_PROPS.items():
+        assert mvt_has(tile_data(source, 5, 9, 12), source, props), source  # the z5 tile holding -75, 35
+        assert tile_data(source, 4, 0, 0) == b"", source  # nothing there: an empty tile, not null
+
+
+@pytest.mark.db
+def test_tiles_touching_the_antimeridian_are_not_empty(tile_data):
+    # z1/0/0 is lon -180..0, north. Widening it by the tile buffer and transforming to lon/lat used to wrap
+    # its corners and search lon 2.8..177.2 instead.
+    for source in TILE_PROPS:
+        assert tile_data(source, 1, 0, 0) != b"", source
+
+
+@pytest.mark.db
+def test_footprints_reaching_the_poles_do_not_break_tiles(db):
+    # ST_Transform to web mercator fails on a vertex at +/-90; such a footprint used to error every tile it touched.
+    write(db, Mapped(study=[study("pole", "atn", footprint="POLYGON((-80 30,-70 30,-70 90,-80 90,-80 30))")]))
+    db.commit()
+    tile = bytes(db.execute("select tiles.study_footprints_mvt(0, 0, 0) as t").fetchone()["t"])
+    assert mvt_has(tile, "study_footprints", {"uid"})
+
+
+def track_tile(db, z, x, y, geom):
+    """A tracks tile built straight from tiles.tracks with the given geometry expression (web mercator)."""
+    return bytes(db.execute(
+        "select coalesce(ST_AsMVT(t, 'tracks', 4096, 'geom'), '') as t from (select uid, study_uid, source, "
+        f"scientific_name, sensor_type, t_start, t_end, n_points, ST_AsMVTGeom({geom}, ST_TileEnvelope(%s, %s, %s), "
+        "4096, 64, true) as geom from tiles.tracks) t where t.geom is not null", (z, x, y)).fetchone()["t"])
+
+
+@pytest.mark.db
+def test_track_tiles_are_simplified_at_low_zoom(tile_data, db):
+    assert len(tile_data("tracks", 5, 9, 12)) < len(track_tile(db, 5, 9, 12, "geom"))
+
+
+@pytest.mark.db
+def test_each_zoom_band_draws_its_own_copy(tile_data, db):
+    for z, x, y, column in [(2, 1, 1, "geom_z2"), (3, 2, 3, "geom_z4"), (4, 4, 6, "geom_z4"), (5, 9, 12, "geom_z6"),
+                            (6, 18, 25, "geom_z6"), (8, 74, 101, "geom_z8"), (9, 149, 202, "geom"),
+                            (12, 1194, 1622, "geom")]:
+        expected = track_tile(db, z, x, y, column)
+        assert mvt_has(expected, "tracks", {"uid"}) and tile_data("tracks", z, x, y) == expected, (z, column)
+
+
+@pytest.mark.db
+def test_long_diagonal_tracks_follow_the_mercator_line(db):
+    # Argos fixes can be a degree apart. Each segment must be drawn as the straight line between its two fixes in
+    # web mercator, the projection the map shows; cutting tracks in lon/lat bent such segments by up to ~20 px.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.event += [event(f"d{i}", dep, -75.0 + i, 60.0 + i * 0.5, minutes=60 * 24 * i) for i in range(4)]
+    write(db, m)
+    db.commit()
+    run_qc(db)
+    z = 12
+    line = "ST_Transform(ST_MakeLine(e.geom order by e.ts), 3857)"
+    mx, my = db.execute(f"select ST_X(p) x, ST_Y(p) y from (select ST_LineInterpolatePoint({line}, 0.1) p "
+                        "from canonical.event e) q").fetchone().values()
+    half = 20037508.342789244
+    x, y = int((mx + half) / (2 * half) * 2 ** z), int((half - my) / (2 * half) * 2 ** z)
+    expected = track_tile(db, z, x, y, f"(select {line} from canonical.event e)")
+    tile = bytes(db.execute("select tiles.tracks_mvt(%s, %s, %s) as t", (z, x, y)).fetchone()["t"])
+    assert mvt_has(expected, "tracks", {"uid"}) and tile == expected
+
+
+@pytest.mark.db
+def test_date_filter_properties_are_whole_numbers(db):
+    # The page compares t_start / t_end with epoch seconds; a float or timestamp would break the filter silently.
+    for view in TILE_PROPS:
+        types = {r["name"]: r["type"] for r in db.execute(
             "select a.attname as name, format_type(a.atttypid, a.atttypmod) as type from pg_attribute a "
             "join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace "
-            "where n.nspname = 'tiles' and c.relname = %s and a.attnum > 0 and not a.attisdropped", (name,))}
-        for prop, martin_type in props.items():
-            assert cols.get(prop) == PG_TYPES[martin_type], (name, prop, cols.get(prop))
-    # The page filters on these properties client-side.
-    assert {"source", "access", "taxa", "t_start", "t_end"} <= set(martin_sources()["study_footprints"])
-    for name in ("tracks", "receiver_detections"):
-        assert {"source", "scientific_name", "t_start", "t_end"} <= set(martin_sources()[name])
+            "where n.nspname = 'tiles' and c.relname = %s and a.attname in ('t_start', 't_end')", (view,))}
+        assert types == {"t_start": "bigint", "t_end": "bigint"}, view

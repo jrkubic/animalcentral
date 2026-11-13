@@ -130,10 +130,12 @@ def test_accept_licenses_defaults_off_and_passes_through(db, fakes):
 
 
 def test_limit_and_max_locations_pass_through(db, fakes):
-    runner.invoke(cli.app, ["ingest", "all", "--events", "--no-map", "--limit", "7", "--max-locations", "99"])
+    runner.invoke(cli.app, ["ingest", "all", "--events", "--no-map", "--limit", "7", "--max-locations", "99",
+                             "--window-over", "5"])
     assert fakes["atn"].calls[-1][1]["limit"] == 7
     assert "max_locations" not in fakes["atn"].calls[-1][1]
     assert fakes["movebank"].calls[-1][1]["max_locations"] == 99
+    assert fakes["movebank"].calls[-1][1]["window_over"] == 5
 
 
 def test_unknown_source_is_rejected():

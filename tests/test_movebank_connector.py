@@ -55,13 +55,14 @@ def test_fetch_events_unexpected_page_raises(httpx_mock):
         movebank.fetch_events(http(), "42", accept_license=True, on_accept=lambda *a: None)
 
 
-def test_fetch_events_bad_second_response_never_accepts(httpx_mock):
+def test_fetch_events_records_the_acceptance_before_sending_it(httpx_mock):
+    # Once the md5 is sent, Movebank may hold the acceptance even if the reply is lost or odd: record it first.
     httpx_mock.add_response(url=API, text=LICENSE)
     httpx_mock.add_response(url=API, text=MAINTENANCE)
     accepted = []
     with pytest.raises(movebank.MovebankUnexpectedResponse):
-        movebank.fetch_events(http(), "42", accept_license=True, on_accept=lambda *a: accepted.append(a))
-    assert accepted == []
+        movebank.fetch_events(http(), "42", accept_license=True, on_accept=lambda md5, t: accepted.append(md5))
+    assert accepted == [hashlib.md5(LICENSE_BYTES).hexdigest()]
 
 
 def test_license_md5_is_over_raw_bytes(httpx_mock):
