@@ -261,17 +261,21 @@ def test_scoped_qc_flags_only_its_source(db):
 
 def test_scoped_qc_keeps_other_sources_flags_and_the_last_duplicate_verdict(db):
     _team_and_atn(db)
-    run_qc(db)  # a full run: flags both sources and finds the duplicate
+    run_qc(db)  # a full run: flags both sources and finds the duplicate (the ATN copy: the team's own wins)
     before = flags(db)
-    assert before["team:dup"] == (["duplicate"], "atn:1") and before["atn:fast"][0] == ["speed"]
+    assert before["atn:1"] == (["duplicate"], "team:dup") and before["atn:fast"][0] == ["speed"]
     db.execute("update canonical.event set geom = 'SRID=4326;POINT(-76 34.0001)' where uid = 'team:fast'")
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-74.99 35)' where uid = 'atn:fast'")
     db.commit()
     run_qc(db, source="team")
     after = flags(db)
     assert after["team:fast"] == ([], None)  # recomputed for the team source
-    assert after["team:dup"] == (["duplicate"], "atn:1")  # kept from the full run
     assert {k: v for k, v in after.items() if k.startswith("atn:")} == {k: v for k, v in before.items()
                                                                         if k.startswith("atn:")}
+    run_qc(db, source="atn")
+    after = flags(db)
+    assert after["atn:fast"] == ([], None)  # recomputed for ATN
+    assert after["atn:1"] == (["duplicate"], "team:dup")  # kept from the full run
 
 
 def test_scoped_qc_refreshes_tiles_unless_asked_not_to(db):
@@ -281,3 +285,19 @@ def test_scoped_qc_refreshes_tiles_unless_asked_not_to(db):
     assert db.execute(density).fetchone()["n"] == 0
     run_qc(db, source="team")
     assert db.execute(density).fetchone()["n"] > 0
+
+
+def test_the_team_copy_of_a_duplicate_is_kept(db):
+    # A team that also archives its tags on Movebank: the public copy is flagged and points at the team's row, even
+    # though 'movebank:' sorts before 'team:'. Between public sources the larger uid is still the one flagged.
+    m, dep_m = track("s2", "movebank")
+    t, dep_t = track("team:s", "team")
+    m.event.append(event("movebank:e1", dep_m, -75.0, 35.0, study_uid="s2", source="movebank"))
+    t.event.append(event("team:e1", dep_t, -75.0003, 35.0, study_uid="team:s", source="team"))
+    a, dep_a = track("s1", "atn")
+    a.event.append(event("atn:e1", dep_a, -75.0001, 35.0, study_uid="s1", source="atn"))
+    seed(db, m, t, a, studies=(("s2", "movebank"), ("team:s", "team"), ("s1", "atn")))
+    run_qc(db)
+    f = flags(db)
+    assert f["team:e1"] == ([], None)
+    assert f["movebank:e1"] == (["duplicate"], "team:e1") and f["atn:e1"] == (["duplicate"], "team:e1")

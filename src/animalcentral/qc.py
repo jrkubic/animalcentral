@@ -7,7 +7,9 @@ Rules (v1, kept simple on purpose):
   movement fixes and are ignored; so are low-class Argos fixes (already flagged). This simple filter
   can also flag the good fix that follows a bad one.
 - duplicate: the same species in another source within DUP_WINDOW_SECONDS and DUP_DISTANCE_M.
-  The record with the larger uid is flagged and points at the other in dup_of.
+  The record with the larger uid is flagged and points at the other in dup_of, except that a team's own fix
+  (source 'team') is never the one flagged: a team that also archives its tags on Movebank keeps its own copy on
+  the map, and the public copy points at it.
 
 run_qc computes the complete flag set in one statement and only writes rows whose flags differ from what
 is stored, so it is re-runnable and idempotent (no row churn on a second run).
@@ -87,9 +89,11 @@ dup as (
    and b.source <> a.source
    and b.sensor_type = a.sensor_type
    and b.ts between a.ts - %(window)s::interval and a.ts + %(window)s::interval
-   and (b.uid < a.uid) is true  -- keeps the planner from turning this into a pkey range scan per row
+   -- which copy is flagged: a team's own fix always stays (its public archive copy goes), else the larger uid.
+   -- `is true` keeps the planner from turning this into a pkey range scan per row.
+   and (case when a.source = 'team' then false when b.source = 'team' then true else b.uid < a.uid end) is true
    and ST_DWithin(a.geom::geography, b.geom::geography, %(dist)s)
-  order by a.uid, b.uid
+  order by a.uid, (b.source = 'team') desc, b.uid
 ),"""
 # Scoped runs keep each row's duplicate verdict from the last full run (see the module docstring).
 KEPT_DUPLICATES = """dup as (
