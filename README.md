@@ -58,6 +58,47 @@ deploy_off = 2024-11-30T00:00:00Z    # optional
 - The import maps the team's data and runs QC on the team's fixes only (`animalcentral qc --source team`), so it
   does not rescan the public data. Cross-source duplicates are found by the full `animalcentral qc`.
 
+## Live feeds
+
+`watch` pulls a team's tags from the vendors' own APIs on a schedule, so new fixes reach the map without
+downloading files. Name the environment variables that hold each vendor's credentials in the team file (never the
+credentials themselves):
+
+```toml
+[feeds.wildlife_computers]           # Data Portal API keys
+access_key_env = "WC_ACCESS_KEY"
+secret_key_env = "WC_SECRET_KEY"
+
+[feeds.lotek]                        # Lotek Web Service login
+username_env = "LOTEK_USER"
+password_env = "LOTEK_PASSWORD"
+
+[feeds.argos]                        # ArgosWS login; program is optional (else one call per platform)
+username_env = "ARGOS_USER"
+password_env = "ARGOS_PASSWORD"
+program = 1234
+
+[feeds.kineis]                       # Kinéis (CLS) telemetry API login
+username_env = "KINEIS_USER"
+password_env = "KINEIS_PASSWORD"
+```
+
+```
+uv run --env-file .env animalcentral watch teams/my-project.toml            # every 15 min; Ctrl-C stops after the cycle
+uv run --env-file .env animalcentral watch teams/my-project.toml --once     # one cycle; exit status 1 if a feed failed
+uv run animalcentral watch demo/team.toml --replay demo/ --once            # the demo files as if pulled: no accounts
+```
+
+- **Each cycle** pulls every feed since its cursor and imports what came the same way as `import` (same keys, so a
+  fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data and runs its QC.
+  The map tiles are refreshed only after new fixes arrive, at most every `--tiles-every` (default 60m).
+- **A failing feed** (a refused login, a vendor outage) is reported and skipped; the others still run, and its
+  cursor stays put, so the next cycle asks again. Every feed is a run in `animalcentral report` (`feed:<vendor>`).
+- **Secrets** are read from the environment only, and are masked in every error message and run record.
+- **Unverified:** no client has been run against a live vendor account yet. Each follows the vendor's documentation
+  and open-source clients (`docs/vendor-formats.md`, "What our client sends"). ArgosWS keeps only 20 days of data;
+  older Argos data needs a file import.
+
 ## What is loaded (2026-11-12)
 
 The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studies it skipped were fetched month by month on 2026-11-12, which took about 50 minutes plus 40 minutes of mapping and QC. Both runs had 0 mapping errors. Details and evidence are in `docs/spike-notes.md`.

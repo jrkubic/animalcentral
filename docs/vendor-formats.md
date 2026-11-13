@@ -1,6 +1,7 @@
 # Vendor formats
 
-Reference for the parsers in `src/animalcentral/vendors/` and the live clients that come later (`watch`, design §4).
+Reference for the parsers in `src/animalcentral/vendors/` and the live clients in `src/animalcentral/feeds/`
+(`watch`, design §4; what each client sends is under "What our client sends").
 Condensed from research done on 2026-11-13. Every fact has a source. Labels:
 
 - **VERIFIED**: a primary source says it, or it is in a published sample file or working client code.
@@ -109,6 +110,20 @@ No public WC API documentation exists; everything below agrees across 5 open-sou
 - Clients retry corrupt zips ([WCUTILS] `wcGetZip.R`). Content-Type requirement, error format, rate limits and
   pagination: UNVERIFIED.
 
+### What our client sends (`feeds/wildlife_computers.py`). UNVERIFIED LIVE: no account
+
+- `POST https://my.wildlifecomputers.com/services/`, `Content-Type: application/x-www-form-urlencoded`, body
+  `action=get_deployments`, headers `X-Access: <$access_key_env>` and `X-Hash: <hex HMAC-SHA256 of the body bytes,
+  keyed with $secret_key_env>`. The body is encoded once and those bytes are both signed and sent.
+- Reads `data/deployment` elements: `id`, `deploy_id`, `argos/ptt_decimal`, `last_update_date`. A deployment is the
+  team's when its Ptt or DeployID is a `wildlife_computers` tag in the team file. A root other than `<data>` fails
+  the pull (the layout is reconstructed, so a surprise should be loud).
+- For each of the team's deployments whose `last_update_date` differs from the cursor (or has none):
+  `action=download_deployment&id=<id>`, signed the same way. The zip goes through the importer's zip reader
+  (`zip_inputs`): the same solver-run rule, size cap and vendor detection as a zip named on the command line.
+  A response that is not a zip fails the pull, and the cursor stays.
+- Cursor: `{"<deployment id>": "<last_update_date>"}`. Redirects are refused (the keys are in custom headers).
+
 ## 2. Lotek
 
 Sources:
@@ -180,6 +195,22 @@ Device Name,Device ID,Date & Time [GMT],Date & Time [Local],Latitude,Longitude,A
 - Separate Lotek Cloud Service for Argos/Kinéis projects ([LOTEK-CLOUD]): static API key, `GET
   https://data.lotek.com/api/data/download?projectId=&tagId=&start=&end=&skip=&take=`, all times UTC. Response schema
   UNVERIFIED.
+
+### What our client sends (`feeds/lotek.py`). UNVERIFIED LIVE: no account
+
+- `POST https://webservice.lotek.com/API/user/login`, form `grant_type=password&username=<$username_env>&password=
+  <$password_env>`; reads `access_token`. A 400, 401 or 403 there is reported as "the login was refused: check
+  <variable names>" (OAuth2 servers answer a wrong password with 400 `invalid_grant`). One login per cycle.
+- Per device (each `lotek` tag in the team file whose deployments have not all ended):
+  `GET https://webservice.lotek.com/API/gps?deviceId=<tag>&dtStart=<YYYY-MM-DDTHH:MM:SSZ>&dtEnd=<now>` with
+  `Authorization: Bearer <token>`. `dtStart` is a day before the device's cursor, or its first `deploy_on`. The
+  parameter names come from [LOTEK-HELP]; the date format they accept is UNVERIFIED.
+- Each position becomes a Web Service CSV row (`DevName` -> `Device Name`, `DeviceID` -> `Device ID`, `RecDateTime`
+  -> `Date & Time [GMT]`, `Latitude`, `Longitude`, `Altitude`, `PDOP` -> `DOP`, `Temperature` -> `Temp [C]`, `MainV`,
+  `BkUpV`) and the Lotek parser reads the result, so dates, 0/0 no-fix rows and extras are handled once. `FixType`
+  is a code whose labels are not public, so `Fix Status` is left blank and the fix type is `GPS`; a fix imported
+  from a CSV export (`3D-V Fix`) and pulled by the API therefore gets two keys (see the PR's questions).
+- Cursor: `{"<device id>": "<newest fix time>"}`; it never moves back.
 
 ## 3. Argos (CLS)
 
@@ -271,6 +302,22 @@ Calcul freq : 401 650000.6 Hz Altitude : 213 m
 - ArgosWS probably serves Argos-Classic receptions only, not Kinéis-only ones (INFERRED from
   https://wildlifecomputers.com/blog/kineis-updates-what-you-need-to-know/). No retirement notice found.
 
+### What our client sends (`feeds/argos.py`). UNVERIFIED LIVE: no account
+
+- `POST https://ws-argos.cls.fr/argosDws/services/DixService`, `Content-Type: application/soap+xml; charset=utf-8;
+  action="getCsv"`, a SOAP 1.2 envelope with `typ:csvRequest` (`typ` =
+  `http://service.dataxmldistribution.argos.cls.fr/types`) holding, in this order: `username`, `password` (both
+  XML-escaped), `programNumber` (when `program` is set in `[feeds.argos]`) or `platformId` (one call per `argos` tag
+  otherwise), `nbDaysFromNow`, `displayLocation=true`, `displayDiagnostic=true` (the error ellipse columns),
+  `showHeader=true`. `nbPassByPtt` is not sent; its default is UNVERIFIED.
+- `nbDaysFromNow` = whole days from a day before the cursor (else the first `deploy_on`) to now, at most 20. A longer
+  gap is cut to 20 days and said so in the run message: older data needs a file import.
+- The answer's `<return>` element (any prefix, plain or inside the multipart/related XOP body) is parsed as XML to
+  unescape it. When it holds `<data><errors>`: code 4 is "no data", code 3 "check credentials", anything else fails
+  the pull. A response without `<return>` fails with the SOAP fault reason, redacted. The CSV is imported as getCsv
+  text.
+- Cursor: `{"program:<n>" | "platform:<id>": "<newest location date>"}`.
+
 ## 4. Kinéis (CLS Telemetry API)
 
 Sources:
@@ -339,7 +386,26 @@ Parser rules:
   self-throttles to one request per 5 s.
 - Portal CSV export (28 columns, English account language required, [WC-KINEIS] pp.4, 11): header names UNVERIFIED.
 
+### What our client sends (`feeds/kineis.py`). UNVERIFIED LIVE: no account
+
+- Token: `POST https://account.groupcls.com/auth/realms/cls/protocol/openid-connect/token`, form
+  `grant_type=password&client_id=api-telemetry&username=&password=`; reads `access_token`. 400/401/403 is reported as
+  "the login was refused: check <variable names>".
+- `POST https://api.groupcls.com/telemetry/api/v1/retrieve-bulk`, `Authorization: Bearer <token>`, JSON
+  `{"pagination": {"first": 1000, "after": <endCursor>}, "retrieveDoppler": true, "retrieveGpsLoc": true,
+  "retrieveMetadata": true, "deviceRefs": [<kineis tags>], "fromDatetime": "<YYYY-MM-DDTHH:mm:ss.SSSZ>",
+  "toDatetime": "<now>", "datetimeFormat": "DATETIME"}`, until `pageInfo.hasNextPage` is false. A page that says
+  there is another but repeats or omits `endCursor`, or more than 1000 pages, fails the pull. A 401 mid-pull renews
+  the token once (tokens are thought to last ~300 s) and retries that page.
+- The team file's Kinéis tags must be `deviceRef`s for the feed (the file import also matches `deviceUid`).
+  Which timestamp `fromDatetime` filters on is UNVERIFIED; we assume the message time.
+- The pages are imported as they came (`[page, page, ...]`, a list of pages the parser reads), so big ids are never
+  rounded. Cursor: `{"messages": "<newest msgDatetime>"}`; the window starts a day before it.
+
 ## 5. Summary of what is unverified
+
+- **Every live client** (`src/animalcentral/feeds/`): no request has been sent to a vendor; there is no account.
+  The clients are tested against recordings shaped after the sources above (pytest-httpx), not live answers.
 
 - WC: an explicit UTC statement for Locations `Date`; the whole API (no vendor docs); the `Other` type spelling;
   `R95`.

@@ -497,11 +497,12 @@ def readme(counts: dict[str, int]) -> str:
     return f"""# Demo team (synthetic)
 
 Everything here is made up: the animals, the tags, the positions and the people. `scripts/make_demo.py` writes it
-from a fixed random seed, so it is the same on every run. Use it to try the import, the map and (in the next PR) the
-alerts without a vendor account:
+from a fixed random seed, so it is the same on every run. Use it to try the import, the map, the live-feed loop and
+(in the next PR) the alerts without a vendor account:
 
 ```
 uv run animalcentral import demo/team.toml demo/
+uv run animalcentral watch demo/team.toml --replay demo/ --once   # the files as if pulled by the vendor feeds
 ```
 
 The files follow the vendor layouts in `docs/vendor-formats.md` (one file per vendor), and the import resolves every
