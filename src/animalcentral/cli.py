@@ -127,7 +127,7 @@ def _print_report(conn, run_ids: list[int] | None = None) -> None:
     runs = recent_runs(conn) if run_ids is None else recent_runs(conn, limit=max(len(run_ids), 1))
     for r in reversed(runs):
         if run_ids is None or r["id"] in run_ids:
-            typer.echo(f"{r['started_at']:%Y-%m-%d %H:%M}  {r['source']:<9} {r['step']:<8} {r['status']:<7} "
+            typer.echo(f"{r['started_at']:%Y-%m-%d %H:%M}  {r['source']:<9} {r['step']:<24} {r['status']:<11} "
                        f"records={r['records']:<8} errors={r['errors']:<6} {r['message'] or ''}")
     for e in conn.execute("select source, kind, count(*) as n from raw.mapping_error group by 1, 2 order by 1, 2"):
         typer.echo(f"mapping errors  {e['source']}/{e['kind']}: {e['n']}")
