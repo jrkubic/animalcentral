@@ -164,8 +164,15 @@ def write_catalog(conn: psycopg.Connection, team: Team, run_id: int | None) -> N
     put_changed(conn, SOURCE, "deployment", deployments.items(), run_id)
     conn.execute("delete from raw.record where source = %s and kind = 'deployment' and payload->>'study' = %s "
                  "and source_key <> all(%s)", (SOURCE, team.id, list(deployments)))
+    # Canonical rows the team file no longer names (a removed deployment, a renamed animal or tag) go too, with
+    # their events; mapping writes them again under their current names.
+    study_uid = f"{SOURCE}:{team.id}"
     conn.execute("delete from canonical.deployment where starts_with(uid, %s) and uid <> all(%s)",
-                 (f"{SOURCE}:{team.id}:dep:", [deployment_uid(k) for k in deployments]))
+                 (f"{study_uid}:dep:", [deployment_uid(k) for k in deployments]))
+    conn.execute("delete from canonical.individual where study_uid = %s and uid <> all(%s)",
+                 (study_uid, [f"{study_uid}:{d.animal}" for d in team.deployments]))
+    conn.execute("delete from canonical.tag where source = %s and starts_with(uid, %s) and uid <> all(%s)",
+                 (SOURCE, f"{study_uid}:", [f"{study_uid}:{d.vendor}:{d.tag}" for d in team.deployments]))
 
 
 def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, explicit: bool, run_id: int | None,

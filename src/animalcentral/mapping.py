@@ -50,6 +50,11 @@ FILL_SPECIES_SQL = (
        where i.study_uid = s.uid and s.source = %(source)s
          and i.scientific_name is null and cardinality(s.taxa) = 1""",
 )
+# Sources whose study taxa, times and footprint come wholly from their events (map_study leaves them empty). FINALIZE
+# only grows those values, so after events are quarantined (a shortened deployment) they are rebuilt from scratch.
+REBUILT_STUDIES = {"team"}
+RESET_STUDIES_SQL = ("update canonical.study set taxa = '{}', time_start = null, time_end = null, footprint = null "
+                     "where source = %(source)s")
 EXISTING_STUDIES_SQL = "select uid from canonical.study where source = %s and uid = any(%s)"
 DELETE_STUDIES_SQL = "delete from canonical.study where source = %s and uid = any(%s)"  # cascades to its events
 CATALOG_KINDS = {"study", "dataset"}  # kinds that map to canonical.study; every other kind maps to events
@@ -123,6 +128,8 @@ def map_source(conn: psycopg.Connection, source: str, batch_size: int = 5000) ->
             conn.commit()
     for sql in FILL_SPECIES_SQL:
         conn.execute(sql, {"source": source})
+    if source in REBUILT_STUDIES:
+        conn.execute(RESET_STUDIES_SQL, {"source": source})
     conn.execute(FINALIZE_SQL, {"source": source})
     conn.commit()
     return ok, failed

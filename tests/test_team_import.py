@@ -351,3 +351,23 @@ def test_a_file_the_csv_reader_rejects_fails_alone(db, run, tmp_path):
     result = run(broken, FIXTURES / "lotek-webservice.csv")
     assert result.exit_code == 1 and "field larger than field limit" in result.output
     assert count(db, "raw.record where kind = 'fix'") == 3  # the other file was imported
+
+
+@pytest.mark.db
+def test_shortening_a_deployment_updates_the_study_extent_in_the_same_import(db, run):
+    run(FIXTURES / "kineis-bulk.json")
+    end = "select time_end from canonical.study where uid = 'team:fixture-team'"
+    assert db.execute(end).fetchone()["time_end"].isoformat() == "2025-08-10T19:02:00.500000+00:00"
+    shorter = TEAM.replace("deploy_on = 2025-08-01T00:00:00Z", "deploy_on = 2025-08-01T00:00:00Z\n"
+                           "deploy_off = 2025-08-10T15:30:00Z")
+    assert run(team=shorter).exit_code == 0
+    assert db.execute(end).fetchone()["time_end"].isoformat() == "2025-08-10T15:10:18.001000+00:00"
+
+
+@pytest.mark.db
+def test_renaming_an_animal_leaves_no_old_rows(db, run):
+    run(FIXTURES / "wc-2016-Locations.csv")
+    assert run(team=TEAM.replace('animal = "T1"', 'animal = "T1-renamed"')).exit_code == 0
+    assert count(db, "canonical.individual where uid = 'team:fixture-team:T1'") == 0
+    assert count(db, "canonical.event e join canonical.deployment d on d.uid = e.deployment_uid "
+                     "where d.individual_uid = 'team:fixture-team:T1-renamed'") == 4
