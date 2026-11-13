@@ -61,8 +61,9 @@ def test_token_then_pages_until_there_is_no_next_page(httpx_mock):
                      "retrieveMetadata": True, "deviceRefs": ["286541"], "fromDatetime": "2025-08-01T00:00:00.000Z",
                      "toDatetime": "2026-11-13T12:00:00.000Z", "datetimeFormat": "DATETIME"}
     assert second["pagination"] == {"first": 1000, "after": "c1"}
-    assert [i.name for i in pull.inputs] == ["kineis:retrieve-bulk.json"] and pull.vendor == "kineis"
-    assert json.loads(pull.cursor) == {"messages": "2025-08-10T23:00:00Z"}  # the newest message, by msgTs
+    assert [i.name for i in pull.inputs] == ["kineis:retrieve-bulk-286541.json"] and pull.vendor == "kineis"
+    # per device: the newest message of 286541 (the fixture's last message has no deviceRef and moves nothing)
+    assert json.loads(pull.cursor) == {"286541": "2025-08-10T21:00:00Z"}
 
 
 def test_the_pages_parse_like_the_saved_response_with_big_ids_intact(httpx_mock):
@@ -78,7 +79,7 @@ def test_the_pages_parse_like_the_saved_response_with_big_ids_intact(httpx_mock)
 def test_the_window_starts_a_day_before_the_cursor(httpx_mock):
     add_token(httpx_mock)
     httpx_mock.add_response(url=BULK, method="POST", json={"contents": [], "pageInfo": {"hasNextPage": False}})
-    pull = client().pull(json.dumps({"messages": "2026-11-12T08:30:15.250000Z"}), NOW)
+    pull = client().pull(json.dumps({"286541": "2026-11-12T08:30:15.250000Z"}), NOW)
     assert bodies(httpx_mock)[0]["fromDatetime"] == "2026-11-11T08:30:15.250Z"
     assert pull.inputs == [] and pull.cursor is None
 
@@ -145,3 +146,45 @@ def test_paging_that_does_not_advance_fails(httpx_mock):
 def test_no_kineis_deployments_asks_nothing(httpx_mock):
     pull = client(("45001", "lotek", ON, None)).pull(None, NOW)
     assert pull.inputs == [] and httpx_mock.get_requests() == []
+
+
+def empty(httpx_mock, n):
+    for _ in range(n):
+        httpx_mock.add_response(url=BULK, method="POST", json={"contents": [], "pageInfo": {"hasNextPage": False}})
+
+
+def test_a_device_added_later_gets_its_history(httpx_mock):
+    add_token(httpx_mock)
+    empty(httpx_mock, 2)
+    t = (("A1", "kineis", datetime(2026, 1, 1, tzinfo=UTC), None), ("B2", "kineis", datetime(2026, 10, 1, tzinfo=UTC),
+                                                                     None))
+    client(*t).pull(json.dumps({"A1": "2026-11-13T11:00:00Z"}), NOW)
+    asked = sorted((b["deviceRefs"], b["fromDatetime"]) for b in bodies(httpx_mock))
+    assert asked == [(["A1"], "2026-11-12T11:00:00.000Z"), (["B2"], "2026-10-01T00:00:00.000Z")]
+
+
+def test_devices_whose_windows_start_the_same_day_share_a_request(httpx_mock):
+    add_token(httpx_mock)
+    empty(httpx_mock, 1)
+    t = (("A1", "kineis", ON, None), ("B2", "kineis", ON, None))
+    client(*t).pull(json.dumps({"A1": "2026-11-13T11:00:00Z", "B2": "2026-11-13T02:00:00Z"}), NOW)
+    assert [(b["deviceRefs"], b["fromDatetime"]) for b in bodies(httpx_mock)] == [
+        (["A1", "B2"], "2026-11-12T02:00:00.000Z")]
+
+
+def test_each_device_advances_its_own_cursor_and_a_failed_group_keeps_its_own(httpx_mock):
+    add_token(httpx_mock)
+    msg = {"deviceRef": "A1", "deviceUid": 1, "msgDatetime": "2026-11-13T10:00:00.000Z", "gpsLocLat": 41.5,
+           "gpsLocLon": -70.0, "gpsLocDatetime": "2026-11-13T10:00:00.000Z"}
+    t =(("A1", "kineis", ON, None), ("B2", "kineis", datetime(2026, 10, 1, tzinfo=UTC), None))
+
+    def answer(request):
+        import httpx
+        refs = json.loads(request.content)["deviceRefs"]
+        if refs == ["B2"]:
+            return httpx.Response(400, text="unknown device B2")
+        return httpx.Response(200, json={"contents": [msg], "pageInfo": {"hasNextPage": False}})
+    httpx_mock.add_callback(answer, url=BULK, method="POST", is_reusable=True)
+    pull = client(*t).pull(json.dumps({"A1": "2026-11-13T09:00:00Z"}), NOW)
+    assert list(pull.failures) == ["devices B2"]
+    assert json.loads(pull.cursor) == {"A1": "2026-11-13T10:00:00Z"}
