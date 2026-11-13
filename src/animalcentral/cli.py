@@ -1,13 +1,16 @@
-"""Command line: init-db, ingest, import, map, qc, report, serve."""
+"""Command line: init-db, ingest, import, watch, map, qc, report, serve."""
 from __future__ import annotations
 
 import logging
+import signal
+import threading
 from pathlib import Path
 from typing import Callable
 
 import typer
 
 from animalcentral import config
+from animalcentral import watch as watch_loop
 from animalcentral.connectors import atn, movebank, obis
 from animalcentral.db import apply_schema, connect
 from animalcentral.http import Http
@@ -246,6 +249,64 @@ def import_cmd(
         _exit_if_failed(conn, run_ids)
         if any(r.error and not r.ignored for r in results):
             raise typer.Exit(1)
+
+
+def _duration(value: str, option: str):
+    try:
+        duration = watch_loop.parse_duration(value)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc), param_hint=option)
+    if not duration:
+        raise typer.BadParameter("must be more than 0", param_hint=option)
+    return duration
+
+
+@app.command()
+def watch(
+    team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML), with "
+                                     "[feeds.<vendor>] tables."),
+    every: str = typer.Option("15m", "--every", help="Time between cycle starts (15m, 1h, 90s)."),
+    once: bool = typer.Option(False, "--once", help="Run one cycle and exit; the exit status is 1 if a feed failed."),
+    tiles_every: str = typer.Option("60m", "--tiles-every", help="Refresh the map tiles at most this often, and "
+                                    "only after new fixes arrived (a refresh takes about 2 min at pilot scale)."),
+    replay: Path | None = typer.Option(None, "--replay", exists=True, file_okay=False,
+                                       help="Feed this folder's vendor files through the cycle as if pulled from the "
+                                       "vendors (a demo without accounts; the feeds in the team file are not used)."),
+) -> None:
+    """Pull your tags' vendor feeds on a schedule: import, map, QC and refresh the tiles each cycle."""
+    period, tiles_period = _duration(every, "--every"), _duration(tiles_every, "--tiles-every")
+    try:
+        team = load_team(team_file)
+    except TeamError as exc:
+        typer.secho(f"{team_file}: {exc}", fg="red", err=True)
+        raise typer.Exit(2)
+    if not replay and not team.feeds:
+        typer.secho(f"{team_file} has no [feeds.<vendor>] tables: nothing to watch (see README, Live feeds)",
+                    fg="red", err=True)
+        raise typer.Exit(2)
+    stop = threading.Event()
+
+    def on_interrupt(signum, frame):
+        if stop.is_set():
+            raise KeyboardInterrupt  # a second Ctrl-C stops now; the run in progress is marked interrupted
+        stop.set()
+        typer.echo("stopping after this cycle (Ctrl-C again to stop now)", err=True)
+
+    # signal handlers can only be set from the main thread (not, for instance, from a test runner's worker)
+    main = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGINT, on_interrupt) if main else None
+    try:
+        with connect() as conn:
+            failed = watch_loop.watch(conn, team_file, every=period, once=once, tiles_every=tiles_period,
+                                      replay=replay, stop=stop, echo=typer.echo)
+    except KeyboardInterrupt:
+        typer.echo("stopped", err=True)
+        raise typer.Exit(130)
+    finally:
+        if previous is not None:
+            signal.signal(signal.SIGINT, previous)
+    if failed:
+        raise typer.Exit(1)
 
 
 @app.command("map")

@@ -1,0 +1,288 @@
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from animalcentral import cli, watch
+from animalcentral.feeds.common import FeedError, Pull
+from animalcentral.ops import get_cursor
+from animalcentral.team import load_team
+from animalcentral.team_import import Input, import_team
+
+ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "vendors"
+DEMO = ROOT / "demo"
+UTC = timezone.utc
+T0 = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
+HOUR = timedelta(hours=1)
+runner = CliRunner()
+TEAM = """
+[study]
+id = "watch-team"
+title = "Watch team"
+contact = "Lead <lead@example.org>"
+license = "CC-BY-4.0"
+
+[[deployment]]
+tag = "45001"
+vendor = "lotek"
+animal = "O1"
+species = "Pandion haliaetus"
+deploy_on = 2024-09-01T00:00:00Z
+
+[[deployment]]
+tag = "171001"
+vendor = "argos"
+animal = "S1"
+species = "Carcharhinus plumbeus"
+deploy_on = 2024-06-01T00:00:00Z
+
+[[deployment]]
+tag = "286541"
+vendor = "kineis"
+animal = "G1"
+species = "Halichoerus grypus"
+deploy_on = 2025-08-01T00:00:00Z
+
+[feeds.lotek]
+username_env = "LOTEK_USER"
+password_env = "LOTEK_PASSWORD"
+"""
+FILES = {"lotek": "lotek-webservice.csv", "argos": "argos-getcsv.csv", "kineis": "kineis-bulk.json"}
+
+
+class Fake:
+    """A feed client that hands over a fixture file, or fails."""
+
+    def __init__(self, vendor, cursor="c1", fail=None, data=None):
+        self.vendor, self.cursor, self.fail, self.data = vendor, cursor, fail, data
+        self.asked = []
+
+    def pull(self, cursor, now):
+        self.asked.append(cursor)
+        if self.fail:
+            raise self.fail
+        data = self.data if self.data is not None else (FIXTURES / FILES[self.vendor]).read_bytes()
+        return Pull([Input(f"fake:{self.vendor}", data, True)], self.cursor, vendor=self.vendor, note="fake")
+
+
+def feed(client):
+    return watch.Feed(client.vendor, f"feed:watch-team:{client.vendor}", lambda: client)
+
+
+@pytest.fixture
+def team(tmp_path):
+    path = tmp_path / "team.toml"
+    path.write_text(TEAM, encoding="utf-8")
+    return load_team(path)
+
+
+def cycle(db, team, *clients, now=T0, every=HOUR):
+    lines = []
+    result = watch.run_cycle(db, team, [feed(c) for c in clients], now=now, tiles_every=every, echo=lines.append)
+    return result, lines
+
+
+def runs(db, step=None):
+    rows = db.execute("select source, step, status, records, message from ops.ingest_run order by id").fetchall()
+    return [r for r in rows if step is None or r["step"] == step]
+
+
+@pytest.mark.db
+def test_a_failing_feed_is_recorded_and_the_others_still_run(db, team):
+    refused = "argos: the login was refused (HTTP 401): check ARGOS_USER and ARGOS_PASSWORD"
+    bad = Fake("argos", fail=FeedError(refused))
+    result, lines = cycle(db, team, Fake("lotek"), bad, Fake("kineis"))
+    assert [(r["source"], r["step"], r["status"]) for r in runs(db)] == [
+        ("team", "feed:lotek", "ok"), ("team", "feed:argos", "failed"), ("team", "feed:kineis", "ok"),
+        ("team", "map", "ok"), ("team", "qc", "ok"), ("team", "tiles", "ok")]
+    assert "check ARGOS_USER and ARGOS_PASSWORD" in runs(db, "feed:argos")[0]["message"]
+    assert result.failed and [f.ok for f in result.feeds] == [True, False, True]
+    assert lines[0] == "  feed lotek: 1 files, 3 fixes (3 new); fake"
+    assert lines[1].startswith("  feed argos: FAILED: argos: the login was refused")
+    assert len(lines) == 4 and lines[3].startswith("cycle 2026-11-13 12:00 UTC: 7 new fixes")
+    vendors = db.execute("select distinct t.manufacturer from canonical.event e join canonical.deployment d on "
+                         "d.uid = e.deployment_uid join canonical.tag t on t.uid = d.tag_uid order by 1").fetchall()
+    assert [v["manufacturer"] for v in vendors] == ["Kinéis", "Lotek"]
+
+
+@pytest.mark.db
+def test_the_cursor_moves_only_after_a_committed_import(db, team, monkeypatch):
+    key = "feed:watch-team:lotek"
+    cycle(db, team, Fake("lotek", cursor="first"))
+    assert get_cursor(db, "team", key) == "first"
+    # the pull fails: the cursor stays
+    cycle(db, team, Fake("lotek", cursor="second", fail=FeedError("lotek: boom")))
+    assert get_cursor(db, "team", key) == "first"
+    # the pulled data cannot be read: the cursor stays, and the run says why
+    result, _ = cycle(db, team, Fake("lotek", cursor="third", data=b"Device ID,Latitude\n1,2\n"))
+    assert get_cursor(db, "team", key) == "first" and result.failed
+    assert "could not be read" in runs(db, "feed:lotek")[-1]["message"]
+    # the import itself fails: the cursor stays
+    def broken(*args, **kw):
+        raise RuntimeError("database went away")
+    monkeypatch.setattr(watch, "import_inputs", broken)
+    result, _ = cycle(db, team, Fake("lotek", cursor="fourth"))
+    assert get_cursor(db, "team", key) == "first" and result.failed
+    monkeypatch.undo()
+    # the next good pull asks from the cursor that was kept
+    retry = Fake("lotek", cursor="fifth")
+    cycle(db, team, retry)
+    assert retry.asked == ["first"] and get_cursor(db, "team", key) == "fifth"
+
+
+@pytest.mark.db
+def test_stored_records_point_at_their_feed_s_run(db, team):
+    cycle(db, team, Fake("lotek"))
+    run_id = runs(db, "feed:lotek")[0]
+    ids = {r["run_id"] for r in db.execute("select distinct run_id from raw.record where kind = 'fix'")}
+    feed_run = db.execute("select id from ops.ingest_run where step = 'feed:lotek'").fetchone()["id"]
+    assert ids == {feed_run} and run_id["records"] == 3
+
+
+@pytest.mark.db
+def test_the_tile_refresh_waits_for_new_fixes_and_for_tiles_every(db, team):
+    def tiles():
+        return len(runs(db, "tiles"))
+    first, _ = cycle(db, team, Fake("lotek"), now=T0)
+    assert first.tiles == "tiles refreshed" and tiles() == 1
+    # new fixes 10 minutes later: they wait, since the last refresh is less than an hour old
+    later, _ = cycle(db, team, Fake("argos"), now=T0 + timedelta(minutes=10))
+    assert later.tiles == "tiles refresh due after 13:00 UTC" and tiles() == 1
+    # nothing new, but fixes are waiting and the hour has passed: refresh
+    due, _ = cycle(db, team, Fake("argos"), now=T0 + timedelta(minutes=61))
+    assert due.new == 0 and due.tiles == "tiles refreshed" and tiles() == 2
+    # nothing new and nothing waiting: no refresh, however long it has been
+    idle, _ = cycle(db, team, Fake("argos"), now=T0 + 5 * HOUR)
+    assert idle.tiles == "tiles up to date" and tiles() == 2
+    assert db.execute("select count(*) as n from tiles.event_density where source = 'team'").fetchone()["n"] > 0
+
+
+@pytest.mark.db
+def test_post_cycle_steps_run_after_qc(db, team, monkeypatch):
+    seen = []
+
+    def alerts(conn, t, c):
+        seen.append((t.id, c.new))
+        return 2
+    monkeypatch.setattr(watch, "POST_CYCLE", [alerts])
+    cycle(db, team, Fake("lotek"))
+    assert seen == [("watch-team", 3)]
+    assert [r["step"] for r in runs(db)][-3:] == ["qc", "alerts", "tiles"]
+    assert runs(db, "alerts")[0]["records"] == 2
+
+
+@pytest.mark.db
+def test_a_feed_pull_stores_what_a_file_import_stores(db, team):
+    """The keys must not depend on the way in: a fix imported from a file and pulled by a feed is one record."""
+    import_team(db, team, [FIXTURES / f for f in FILES.values()], None)
+    before = db.execute("select source_key, payload - 'file' as p from raw.record order by 1").fetchall()
+    result, _ = cycle(db, team, *(Fake(v) for v in FILES))
+    assert result.new == 0
+    assert db.execute("select source_key, payload - 'file' as p from raw.record order by 1").fetchall() == before
+
+
+def test_replay_groups_a_folder_by_vendor():
+    team = load_team(DEMO / "team.toml")
+    feeds = watch.replay_feeds(team, DEMO)
+    assert [(f.vendor, f.cursor_key) for f in feeds] == [
+        ("argos", "replay:demo-carolina:argos"), ("kineis", "replay:demo-carolina:kineis"),
+        ("lotek", "replay:demo-carolina:lotek"), ("wildlife_computers", "replay:demo-carolina:wildlife_computers")]
+    pull = feeds[2].make().pull(None, T0)
+    assert [Path(i.name).name for i in pull.inputs] == ["ospreys-lotek.csv"] and pull.vendor == "lotek"
+    assert feeds[2].make().pull(pull.cursor, T0).inputs == []  # unchanged files: nothing new
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("15m", timedelta(minutes=15)), ("1h", HOUR), ("90s", timedelta(seconds=90)), ("1h30m", timedelta(minutes=90)),
+    ("20", timedelta(minutes=20)),
+])
+def test_durations(text, expected):
+    assert watch.parse_duration(text) == expected
+
+
+@pytest.mark.parametrize("text", ["", "15x", "m", "1.5h"])
+def test_bad_durations(text):
+    with pytest.raises(ValueError):
+        watch.parse_duration(text)
+
+
+@pytest.mark.db
+def test_stop_ends_the_loop_between_cycles(db, team, tmp_path, monkeypatch):
+    stop, naps, cycles = threading.Event(), [], []
+    monkeypatch.setattr(watch, "run_cycle", lambda *a, **kw: cycles.append(kw["now"]) or watch.Cycle(kw["now"]))
+    clock = iter([T0, T0, T0 + timedelta(seconds=2.5), T0 + timedelta(seconds=3)])
+
+    def nap(seconds):
+        naps.append(seconds)
+        if len(naps) == 2:
+            stop.set()  # what Ctrl-C does
+    failed = watch.watch(db, tmp_path / "team.toml", every=timedelta(seconds=900), once=False, tiles_every=HOUR,
+                         stop=stop, clock=lambda: next(clock), sleep=nap, echo=lambda s: None)
+    assert failed is False and len(cycles) == 1 and naps == [1.0, 1.0]
+
+
+class _NoClose:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def run(db, monkeypatch):
+    monkeypatch.setattr(cli, "connect", lambda: _NoClose(db))
+    return lambda *args: runner.invoke(cli.app, ["watch", *map(str, args)])
+
+
+@pytest.mark.db
+def test_once_exits_1_when_a_feed_failed(run, team, tmp_path, monkeypatch):
+    monkeypatch.delenv("LOTEK_USER", raising=False)
+    monkeypatch.delenv("LOTEK_PASSWORD", raising=False)
+    result = run(tmp_path / "team.toml", "--once")
+    assert result.exit_code == 1, result.output
+    assert "feed lotek: FAILED: lotek: set LOTEK_USER and LOTEK_PASSWORD in the environment" in result.output
+
+
+@pytest.mark.db
+def test_once_with_replay_exits_0_and_a_second_cycle_has_nothing_new(db, run):
+    first = run(DEMO / "team.toml", "--replay", DEMO, "--once")
+    assert first.exit_code == 0, first.output
+    assert "feed wildlife_computers: 1 files, " in first.output and "tiles refreshed" in first.output
+    assert db.execute("select count(*) as n from canonical.event where source = 'team'").fetchone()["n"] > 1000
+    again = run(DEMO / "team.toml", "--replay", DEMO, "--once")
+    assert again.exit_code == 0 and "0 new fixes" in again.output and "replay: no file changed" in again.output
+    report = runner.invoke(cli.app, ["report"])
+    assert "feed:lotek" in report.output and "feed:kineis" in report.output
+
+
+@pytest.mark.db
+def test_a_team_file_without_feeds_is_refused(run):
+    result = run(DEMO / "team.toml", "--once")
+    assert result.exit_code == 2 and "no [feeds.<vendor>] tables" in result.output
+
+
+def test_bad_durations_are_refused_before_anything_runs():
+    result = runner.invoke(cli.app, ["watch", str(DEMO / "team.toml"), "--every", "soon"])
+    assert result.exit_code == 2 and "not a duration" in result.output
+
+
+@pytest.mark.db
+def test_a_live_client_runs_through_the_cycle(db, team, httpx_mock):
+    from animalcentral.feeds.lotek import BASE
+    from animalcentral.http import Http
+    httpx_mock.add_response(url=f"{BASE}/user/login", method="POST", json={"access_token": "tok"})
+    httpx_mock.add_response(json=[{"DeviceID": 45001, "DevName": "Osprey A", "RecDateTime": "2026-11-12T13:00:12",
+                                   "Latitude": 35.4, "Longitude": -76.5, "PDOP": 1.8}])
+    https = {"lotek": Http(sleep=lambda s: None, follow_redirects=False)}
+    feeds = watch.live_feeds(team, https, env={"LOTEK_USER": "u", "LOTEK_PASSWORD": "p"})
+    result = watch.run_cycle(db, team, feeds, now=T0, tiles_every=HOUR, echo=lambda s: None)
+    assert not result.failed and result.new == 1
+    assert get_cursor(db, "team", "feed:watch-team:lotek") == '{"45001": "2026-11-12T13:00:12Z"}'
+    assert db.execute("select count(*) as n from canonical.event where source = 'team'").fetchone()["n"] == 1

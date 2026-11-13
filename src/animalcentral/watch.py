@@ -1,0 +1,276 @@
+"""`animalcentral watch`: the live-feed loop (design §4).
+
+Each cycle pulls every configured feed since its cursor and imports what came through the same path as a file
+import (`import_inputs`), each feed as its own ops.ingest_run (source `team`, step `feed:<vendor>`). A feed's cursor
+moves only after its import has committed, so a failed pull or import is simply asked for again next cycle (the
+import is idempotent). A failing feed never stops the others. Then the team source is mapped and QC'd, the
+post-cycle steps run (alerts and sinks plug in there), and the tile views are refreshed when new fixes arrived and
+the last refresh is at least `tiles_every` old.
+
+`--replay <folder>` swaps the vendor clients for files on disk (Replay), so the loop can be shown without accounts.
+"""
+from __future__ import annotations
+
+import hashlib
+import re
+import threading
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Protocol
+
+import psycopg
+
+from animalcentral.feeds import CLIENTS, make_http
+from animalcentral.feeds.common import FeedError, Pull
+from animalcentral.http import Http
+from animalcentral.mapping import map_source
+from animalcentral.ops import finish_run, get_cursor, set_cursor, start_run
+from animalcentral.qc import refresh_tile_views, run_qc
+from animalcentral.team import Team, iso_z, load_team
+from animalcentral.team_import import Input, decode, import_inputs, read_inputs
+from animalcentral.vendors import detect
+
+SOURCE = "team"
+TILES_REFRESHED = "tiles:refreshed_at"  # ops.cursor keys (source `team`): when watch last refreshed the tiles,
+TILES_STALE = "tiles:stale_since"  # and since when new fixes have been waiting for a refresh ("" = none)
+
+
+class Puller(Protocol):
+    def pull(self, cursor: str | None, now: datetime) -> Pull: ...
+
+
+@dataclass
+class Feed:
+    vendor: str
+    cursor_key: str  # ops.cursor key, per study and vendor, so two teams' feeds never share a cursor
+    make: Callable[[], Puller]  # builds the client; may raise FeedError (credentials missing from the environment)
+
+
+@dataclass
+class FeedResult:
+    vendor: str
+    ok: bool
+    files: int = 0
+    fixes: int = 0
+    new: int = 0
+    unresolved: int = 0
+    message: str = ""
+
+    def line(self) -> str:
+        if not self.ok:
+            return f"  feed {self.vendor}: FAILED: {self.message}"
+        out = f"  feed {self.vendor}: {self.files} files, {self.fixes} fixes ({self.new} new)"
+        if self.unresolved:
+            out += f", {self.unresolved} without a deployment"
+        return out + (f"; {self.message}" if self.message else "")
+
+
+@dataclass
+class Cycle:
+    started: datetime
+    feeds: list[FeedResult] = field(default_factory=list)
+    failed_steps: list[str] = field(default_factory=list)
+    run_ids: list[int] = field(default_factory=list)
+    tiles: str = ""
+
+    @property
+    def new(self) -> int:
+        return sum(f.new for f in self.feeds)
+
+    @property
+    def failed(self) -> bool:
+        return bool(self.failed_steps) or any(not f.ok for f in self.feeds)
+
+
+# Steps run after QC, in order, each as its own ops.ingest_run (step = the function's name). The alerts (design §5)
+# and sinks (§6) PRs append theirs here: fn(conn, team, cycle) -> records.
+POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int]] = []
+
+
+def live_feeds(team: Team, https: dict[str, Http], env: dict[str, str] | None = None) -> list[Feed]:
+    """A Feed per [feeds.<vendor>] table. Http clients are kept across cycles (`https`), with their throttling."""
+    def make(vendor: str) -> Callable[[], Puller]:
+        return lambda: CLIENTS[vendor](team, team.feeds[vendor], https.setdefault(vendor, make_http()), env)
+    return [Feed(v, f"feed:{team.id}:{v}", make(v)) for v in team.feeds]
+
+
+class Replay:
+    """Stands in for a vendor client: hands over a folder's files of one vendor, as if just pulled. The cursor is a
+    digest of the files, so a second cycle pulls nothing until a file changes."""
+
+    def __init__(self, vendor: str, inputs: list[Input]):
+        self.vendor, self.inputs = vendor, inputs
+
+    def pull(self, cursor: str | None, now: datetime) -> Pull:
+        digest = hashlib.sha1()
+        for i in self.inputs:
+            digest.update(i.name.encode() + b"\0" + (i.data or b"") + b"\0")
+        if cursor == digest.hexdigest():
+            return Pull(note="replay: no file changed")
+        return Pull(self.inputs, digest.hexdigest(), vendor=self.vendor, note=f"replay of {len(self.inputs)} files")
+
+
+def replay_feeds(team: Team, folder: Path) -> list[Feed]:
+    """A Feed per vendor found among the folder's files (detected from their headers, like `import`)."""
+    by_vendor: dict[str, list[Input]] = {}
+    for item in read_inputs([folder]):
+        if item.data is not None and (vendor := detect(item.name, decode(item.data))):
+            by_vendor.setdefault(vendor, []).append(Input(item.name, item.data, True))
+    return [Feed(v, f"replay:{team.id}:{v}", lambda v=v: Replay(v, by_vendor[v])) for v in sorted(by_vendor)]
+
+
+def _record(conn: psycopg.Connection, step: str, fn: Callable[[int], tuple[int, int, str | None]], cycle: Cycle
+            ) -> str | None:
+    """Run fn(run_id) as one ops.ingest_run; fn returns (records, errors, message). Returns None, or the error: a
+    failure is recorded, not raised. Ctrl-C marks the run "interrupted" and is re-raised."""
+    run_id = start_run(conn, SOURCE, step)
+    cycle.run_ids.append(run_id)
+    try:
+        records, errors, message = fn(run_id)
+    except BaseException as exc:
+        interrupted = not isinstance(exc, Exception)
+        try:
+            conn.rollback()
+            finish_run(conn, run_id, status="failed",
+                       message="interrupted" if interrupted else f"{type(exc).__name__}: {exc}"[:2000])
+        except Exception:
+            if not interrupted:
+                raise
+        if interrupted:
+            raise
+        return str(exc)
+    finish_run(conn, run_id, status="ok", records=records, errors=errors, message=message)
+    return None
+
+
+def _step(conn: psycopg.Connection, step: str, fn: Callable[[int], tuple[int, int, str | None]], cycle: Cycle
+          ) -> bool:
+    """A cycle step other than a feed: its failure is listed in the cycle line."""
+    error = _record(conn, step, fn, cycle)
+    if error is not None:
+        cycle.failed_steps.append(f"{step}: {error}")
+    return error is None
+
+
+def _feed(conn: psycopg.Connection, team: Team, feed: Feed, now: datetime, cycle: Cycle) -> FeedResult:
+    result = FeedResult(feed.vendor, ok=False)
+
+    def pull_and_import(run_id: int) -> tuple[int, int, str | None]:
+        client = feed.make()
+        pull = client.pull(get_cursor(conn, SOURCE, feed.cursor_key), now)
+        results = import_inputs(conn, team, pull.inputs, run_id, vendor=pull.vendor) if pull.inputs else []
+        unreadable = [r for r in results if r.error and not r.ignored]
+        if unreadable:  # the cursor stays, so the same data is asked for again
+            raise FeedError(f"{feed.vendor}: {len(unreadable)} pulled files could not be read: "
+                            f"{unreadable[0].name}: {unreadable[0].error}")
+        if pull.cursor is not None:
+            set_cursor(conn, SOURCE, feed.cursor_key, pull.cursor)  # only now: the import has committed
+            conn.commit()
+        used = [r for r in results if not r.ignored]
+        result.files, result.fixes = len(used), sum(r.fixes for r in used)
+        result.new, result.unresolved = sum(r.new for r in used), sum(r.unresolved for r in used)
+        result.message = pull.note
+        return result.fixes, result.unresolved, f"new={result.new}" + (f"; {pull.note}" if pull.note else "")
+
+    error = _record(conn, f"feed:{feed.vendor}", pull_and_import, cycle)
+    result.ok = error is None
+    if error is not None:
+        result.message = error
+    return result
+
+
+def _tiles(conn: psycopg.Connection, cycle: Cycle, now: datetime, every: timedelta) -> None:
+    if cycle.new and not get_cursor(conn, SOURCE, TILES_STALE):
+        set_cursor(conn, SOURCE, TILES_STALE, iso_z(now))
+        conn.commit()
+    if not get_cursor(conn, SOURCE, TILES_STALE):
+        cycle.tiles = "tiles up to date"
+        return
+    last = get_cursor(conn, SOURCE, TILES_REFRESHED)
+    if last and now - datetime.fromisoformat(last.replace("Z", "+00:00")) < every:
+        due = datetime.fromisoformat(last.replace("Z", "+00:00")) + every
+        cycle.tiles = f"tiles refresh due after {due:%H:%M} UTC"
+        return
+
+    def refresh(run_id: int) -> tuple[int, int, str | None]:
+        refresh_tile_views(conn)
+        set_cursor(conn, SOURCE, TILES_REFRESHED, iso_z(now))
+        set_cursor(conn, SOURCE, TILES_STALE, "")
+        conn.commit()
+        return 0, 0, None
+    cycle.tiles = "tiles refreshed" if _step(conn, "tiles", refresh, cycle) else "tiles refresh failed"
+
+
+def run_cycle(conn: psycopg.Connection, team: Team, feeds: list[Feed], *, now: datetime, tiles_every: timedelta,
+              echo: Callable[[str], Any] = print) -> Cycle:
+    cycle = Cycle(now)
+    for feed in feeds:
+        result = _feed(conn, team, feed, now, cycle)
+        cycle.feeds.append(result)
+        echo(result.line())
+
+    def map_team(run_id: int) -> tuple[int, int, str | None]:
+        import_inputs(conn, team, [], run_id)  # the study and deployments as the team file now says (it may change)
+        mapped, quarantined = map_source(conn, SOURCE)
+        return mapped, quarantined, None
+    _step(conn, "map", map_team, cycle)
+    # scoped to the team's events, and without the tiles: those are refreshed below, at most every tiles_every
+    _step(conn, "qc", lambda run_id: (sum(run_qc(conn, source=SOURCE, refresh_tiles=False).values()), 0, None),
+          cycle)
+    for step in POST_CYCLE:
+        _step(conn, step.__name__, lambda run_id, step=step: (step(conn, team, cycle), 0, None), cycle)
+    _tiles(conn, cycle, now, tiles_every)
+    failed = f"; failed: {', '.join(cycle.failed_steps)}" if cycle.failed_steps else ""
+    echo(f"cycle {now:%Y-%m-%d %H:%M} UTC: {cycle.new} new fixes, {cycle.tiles}{failed}")
+    return cycle
+
+
+DURATION = re.compile(r"^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$")
+
+
+def parse_duration(text: str) -> timedelta:
+    """'15m', '1h', '90s', '1h30m'; a bare number is minutes."""
+    text = text.strip().lower()
+    if text.isdigit():
+        return timedelta(minutes=int(text))
+    m = DURATION.match(text)
+    if not text or not m or not any(m.groups()):
+        raise ValueError(f"not a duration: {text!r} (examples: 15m, 1h, 90s, 1h30m)")
+    h, mi, s = (int(g or 0) for g in m.groups())
+    return timedelta(hours=h, minutes=mi, seconds=s)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def watch(conn: psycopg.Connection, team_file: Path, *, every: timedelta, once: bool, tiles_every: timedelta,
+          replay: Path | None = None, stop: threading.Event | None = None, clock: Callable[[], datetime] = utcnow,
+          sleep: Callable[[float], None] = time.sleep, echo: Callable[[str], Any] = print,
+          env: dict[str, str] | None = None) -> bool:
+    """Run cycles until `stop` is set (between cycles), or one with `once`. The team file is read again each
+    cycle, so edits take effect without a restart. Returns whether the last cycle had a failure."""
+    stop = stop or threading.Event()
+    https: dict[str, Http] = {}
+    while True:
+        started = clock()
+        try:
+            team = load_team(team_file)
+            feeds = replay_feeds(team, replay) if replay else live_feeds(team, https, env)
+        except (ValueError, OSError) as exc:  # TeamError is a ValueError
+            echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {team_file}: {exc}")
+            failed = True
+        else:
+            failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
+        if once:
+            return failed
+        if stop.is_set():
+            return False
+        wake = started + every
+        echo(f"next cycle at {wake:%H:%M:%S} UTC (Ctrl-C to stop)")
+        while not stop.is_set() and (left := (wake - clock()).total_seconds()) > 0:
+            sleep(min(left, 1.0))  # short naps, so Ctrl-C (which sets stop) is seen within a second
+        if stop.is_set():
+            return False
