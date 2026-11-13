@@ -93,7 +93,9 @@ uv run animalcentral watch demo/team.toml --replay demo/ --once            # the
   fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data and runs its QC.
   The map tiles are refreshed only after new fixes arrive, at most every `--tiles-every` (default 60m).
 - **A failing feed** (a refused login, a vendor outage) is reported and skipped; the others still run, and its
-  cursor stays put, so the next cycle asks again. Every feed is a run in `animalcentral report` (`feed:<vendor>`).
+  cursor stays put, so the next cycle asks again. Within a feed, one failing device, platform or deployment does not
+  stop the rest: they are imported and the run lists what failed. Every feed is a run in `animalcentral report`
+  (`feed:<vendor>`); warnings (an Argos pull cut to 20 days, a fix dated in the future) are logged at WARNING.
 - **A database restart** is reported in one line and the cycle counts as failed; the next cycle connects again.
 - **Secrets** are read from the environment only, and are masked in every error message and run record.
 - **Unverified:** no client has been run against a live vendor account yet. Each follows the vendor's documentation

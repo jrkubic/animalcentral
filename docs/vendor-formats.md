@@ -121,7 +121,7 @@ No public WC API documentation exists; everything below agrees across 5 open-sou
 - For each of the team's deployments whose `last_update_date` differs from the cursor (or has none):
   `action=download_deployment&id=<id>`, signed the same way. The zip goes through the importer's zip reader
   (`zip_inputs`): the same solver-run rule, size cap and vendor detection as a zip named on the command line.
-  A response that is not a zip fails the pull, and the cursor stays.
+  A response that is not a zip fails that deployment only, and its cursor entry stays.
 - Cursor: `{"<deployment id>": "<last_update_date>"}`. Redirects are refused (the keys are in custom headers).
 
 ## 2. Lotek
@@ -400,12 +400,25 @@ Parser rules:
   `{"pagination": {"first": 1000, "after": <endCursor>}, "retrieveDoppler": true, "retrieveGpsLoc": true,
   "retrieveMetadata": true, "deviceRefs": [<kineis tags>], "fromDatetime": "<YYYY-MM-DDTHH:mm:ss.SSSZ>",
   "toDatetime": "<now>", "datetimeFormat": "DATETIME"}`, until `pageInfo.hasNextPage` is false. A page that says
-  there is another but repeats or omits `endCursor`, or more than 1000 pages, fails the pull. A 401 mid-pull renews
+  there is another but repeats or omits `endCursor`, or more than 1000 pages, fails that request. A 401 mid-pull renews
   the token once (tokens are thought to last ~300 s) and retries that page.
 - The team file's Kinéis tags must be `deviceRef`s for the feed (the file import also matches `deviceUid`).
   Which timestamp `fromDatetime` filters on is UNVERIFIED; we assume the message time.
 - The pages are imported as they came (`[page, page, ...]`, a list of pages the parser reads), so big ids are never
-  rounded. Cursor: `{"messages": "<newest msgDatetime>"}`; the window starts a day before it.
+  rounded. Cursor: `{"<deviceRef>": "<newest msgDatetime>"}`, one per device, so a device added later gets its own
+  history; each window starts a day before its device's entry (else at its `deploy_on`). Devices whose windows start
+  the same day share a request, from the earliest start.
+
+### Shared by every client (`feeds/common.py`)
+
+- Failures are per target (a WC deployment, a Lotek device, an Argos program or platform, a group of Kinéis
+  devices): the others are imported and advance their own cursor entries, and the run is marked failed with the
+  failing targets listed. Refused credentials (HTTP 401, a refused login, Argos error 3) stop the whole pull.
+- A cursor time never moves past now plus an hour: a fix dated later (a tag with a wrong clock) is a WARNING, and
+  the cursor stops there. A deployment that has not started yet is not asked for.
+- Vendor XML is parsed by the stdlib only with expat 2.4.1 or later (entity-expansion limits); otherwise refused.
+- Secrets are masked in every error text, in their plain, URL-, XML- and JSON-escaped spellings, before an error
+  body is cut to length.
 
 ## 5. Summary of what is unverified
 
