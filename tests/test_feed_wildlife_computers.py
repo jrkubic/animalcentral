@@ -154,7 +154,7 @@ def test_an_unreadable_member_holds_back_only_its_deployment_s_cursor(httpx_mock
     for _ in range(2):
         httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
     pull = client().pull(None, NOW)
-    bad = {i.name for i in pull.inputs if i.name.startswith("wildlife_computers:LH2024_B-5f1a2b3c4d5e6f7a8b9c0d1e.zip!")}
+    bad = {i.name for i in pull.inputs if "LH2024_B-5f1a2b3c4d5e6f7a8b9c0d1e.zip!" in i.name}
     assert json.loads(pull.cursor_after(bad)) == {"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
 
 

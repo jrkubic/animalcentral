@@ -438,3 +438,34 @@ def test_no_transaction_is_left_open_while_a_feed_talks_to_its_vendor(db, team):
             return super().pull(cursor, now)
     cycle(db, team, Watching("lotek"))
     assert seen == [TransactionStatus.IDLE]
+
+
+@pytest.mark.db
+def test_a_run_left_running_by_a_dropped_connection_is_closed_next_cycle(db, team, monkeypatch):
+    import psycopg
+    from animalcentral.ops import start_run
+    earlier = []
+
+    def dropped(conn, t, feeds, *, cycle, **kw):
+        cycle.run_ids.append(start_run(conn, "team", "feed:lotek"))
+        raise psycopg.OperationalError("server closed the connection unexpectedly")
+    monkeypatch.setattr(watch, "run_cycle", dropped)
+    assert watch._cycle(lambda: _NoClose(db), team, [], T0, HOUR, lambda s: None, earlier) is True
+    assert runs(db, "feed:lotek")[0]["status"] == "running"
+    monkeypatch.undo()
+    watch._cycle(lambda: _NoClose(db), team, [], T0 + HOUR, HOUR, lambda s: None, earlier)
+    run = runs(db, "feed:lotek")[0]
+    assert (run["status"], run["message"]) == ("failed", "interrupted (connection lost)")
+
+
+@pytest.mark.db
+def test_runs_a_crashed_watch_left_running_are_closed_once_they_are_stale(db, team):
+    db.execute("insert into ops.ingest_run (source, step, started_at) values "
+               "('team', 'feed:argos', now() - interval '7 hours'), ('team', 'feed:kineis', now() - interval '5 min'), "
+               "('team', 'import', now() - interval '7 hours')")
+    db.commit()
+    cycle(db, team)
+    rows = {r["step"]: (r["status"], r["message"]) for r in runs(db) if r["step"] in ("feed:argos", "feed:kineis",
+                                                                                      "import")}
+    assert rows == {"feed:argos": ("failed", "interrupted (connection lost)"), "feed:kineis": ("running", None),
+                    "import": ("running", None)}  # another watch may still be pulling; import is not watch's

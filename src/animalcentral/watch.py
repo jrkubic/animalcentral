@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable, ContextManager, Protocol
+from typing import Any, Callable, ContextManager, Protocol, Sequence
 
 import psycopg
 
@@ -236,9 +236,31 @@ def _tiles(conn: psycopg.Connection, cycle: Cycle, now: datetime, every: timedel
     cycle.tiles = "tiles refreshed" if _step(conn, "tiles", refresh, cycle) else "tiles refresh failed"
 
 
+# Runs a watch left at "running" are closed at the start of a cycle: those of this watch's earlier cycles (a
+# connection dropped mid-run), and any watch step older than STALE_AFTER (a watch that crashed). The margin is wide
+# because another team's watch may share the table and still be pulling.
+STALE_AFTER = timedelta(hours=6)
+RELEASE_SQL = """
+update ops.ingest_run set status = 'failed', finished_at = now(), message = 'interrupted (connection lost)'
+where status = 'running' and source = %(source)s
+  and (id = any(%(ids)s)
+       or (started_at < now() - %(stale)s and (step like 'feed:%%' or step = any(%(steps)s))))
+"""
+
+
+def release_stale(conn: psycopg.Connection, earlier: Sequence[int]) -> int:
+    steps = ["map", "qc", "tiles", *(step.__name__ for step in POST_CYCLE)]
+    n = conn.execute(RELEASE_SQL, {"source": SOURCE, "ids": list(earlier), "stale": STALE_AFTER,
+                                   "steps": steps}).rowcount
+    conn.commit()
+    return n
+
+
 def run_cycle(conn: psycopg.Connection, team: Team, feeds: list[Feed], *, now: datetime, tiles_every: timedelta,
-              echo: Callable[[str], Any] = print) -> Cycle:
-    cycle = Cycle(now)
+              echo: Callable[[str], Any] = print, cycle: Cycle | None = None, earlier: Sequence[int] = ()) -> Cycle:
+    """One cycle. `earlier`: run ids of this watch's previous cycles that may have been left running."""
+    cycle = cycle or Cycle(now)
+    release_stale(conn, list(earlier))
     for feed in feeds:
         result = _feed(conn, team, feed, now, cycle)
         cycle.feeds.append(result)
@@ -280,13 +302,19 @@ def utcnow() -> datetime:
 
 
 def _cycle(connect: Callable[[], ContextManager[psycopg.Connection]], team: Team, feeds: list[Feed],
-           started: datetime, tiles_every: timedelta, echo: Callable[[str], Any]) -> bool:
+           started: datetime, tiles_every: timedelta, echo: Callable[[str], Any], earlier: list[int]) -> bool:
     """One cycle on a fresh connection. A database that is down or restarting is reported in one line and the
-    cycle counts as failed; the next cycle connects again, so `watch --every` rides out a restart."""
+    cycle counts as failed; the next cycle connects again, so `watch --every` rides out a restart, and closes the
+    runs the dropped connection left at "running" (`earlier` carries their ids)."""
+    cycle = Cycle(started)
     try:
         with connect() as conn:
-            return run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
+            failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo, cycle=cycle,
+                               earlier=earlier).failed
+        earlier.clear()  # all closed: released above, or finished by this cycle
+        return failed
     except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+        earlier.extend(cycle.run_ids)
         message = f"database unavailable ({type(exc).__name__}: {str(exc).strip()}); trying again next cycle"
         log.error("%s", message)
         echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {message}")
@@ -302,6 +330,7 @@ def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: 
     sits idle between cycles. Returns whether the last cycle had a failure."""
     stop = stop or threading.Event()
     https: dict[str, Http] = {}
+    earlier: list[int] = []  # run ids a dropped connection may have left running
     try:
         while True:
             started = clock()
@@ -312,7 +341,7 @@ def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: 
                 echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {team_file}: {exc}")
                 failed = True
             else:
-                failed = _cycle(connect, team, feeds, started, tiles_every, echo)
+                failed = _cycle(connect, team, feeds, started, tiles_every, echo, earlier)
             if once or stop.is_set():  # Ctrl-C stops between cycles, and the exit status still tells of a failure
                 return failed
             wake = started + every
