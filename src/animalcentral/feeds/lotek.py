@@ -14,6 +14,7 @@ from typing import Any
 
 from animalcentral.feeds.common import FeedClient, FeedError, Pull, newest, utc_text
 from animalcentral.http import HttpError
+from animalcentral.team import iso_z
 from animalcentral.team_import import Input
 from animalcentral.vendors import lotek
 
@@ -26,12 +27,24 @@ COLUMNS = {"Device Name": "DevName", "Device ID": "DeviceID", "Date & Time [GMT]
            "Temp [C]": "Temperature", "Main [V]": "MainV", "Back [V]": "BkUpV"}
 
 
+def rec_time(value: str) -> str:
+    """RecDateTime as ISO UTC. Its format is UNVERIFIED: ISO (what Json.NET writes) is taken as is, and a slash date
+    is read month-first, as .NET's en-US default writes it. Decided here, once for the API, so a window whose days are
+    all 12 or less cannot leave the parser unable to tell day from month. A value that does not read is passed on for
+    the parser to count as a bad date."""
+    try:
+        return iso_z(lotek.parse_datetime(value, day_first=False))
+    except ValueError:
+        return value
+
+
 def rows(positions: list[dict[str, Any]], device: str) -> list[dict[str, str]]:
     """API positions as Web Service CSV rows."""
     out = []
     for p in positions:
         row = {column: "" if p.get(field) is None else str(p[field]) for column, field in COLUMNS.items()}
         row["Device ID"] = row["Device ID"] or device
+        row["Date & Time [GMT]"] = rec_time(row["Date & Time [GMT]"])
         out.append(row)
     return out
 

@@ -158,3 +158,12 @@ def test_a_fix_dated_in_the_future_cannot_push_the_cursor_past_now(httpx_mock):
     assert json.loads(pull.cursor) == {"45001": "2026-11-13T13:00:00Z"}  # now plus an hour of clock skew
     assert pull.warnings == ["45001: a fix is dated 2031-01-01T00:00:00Z, in the future; the cursor stops at "
                              "2026-11-13T13:00:00Z"]
+
+
+def test_slash_dates_from_the_api_are_read_month_first_even_when_no_day_is_above_12(httpx_mock):
+    add_login(httpx_mock)
+    httpx_mock.add_response(json=[position("11/5/2026 1:00:00 PM", 35.4, -76.5),  # .NET's en-US default
+                                  position("11/6/2026 2:00:00 AM", 35.5, -76.5)])
+    pull = pulled(client())
+    fixes = lotek.parse(pull.inputs[0].data.decode()).fixes
+    assert [f["ts"] for f in fixes] == [datetime(2026, 11, 5, 13, tzinfo=UTC), datetime(2026, 11, 6, 2, tzinfo=UTC)]

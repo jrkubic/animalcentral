@@ -207,7 +207,9 @@ Device Name,Device ID,Date & Time [GMT],Date & Time [Local],Latitude,Longitude,A
   parameter names come from [LOTEK-HELP]; the date format they accept is UNVERIFIED.
 - Each position becomes a Web Service CSV row (`DevName` -> `Device Name`, `DeviceID` -> `Device ID`, `RecDateTime`
   -> `Date & Time [GMT]`, `Latitude`, `Longitude`, `Altitude`, `PDOP` -> `DOP`, `Temperature` -> `Temp [C]`, `MainV`,
-  `BkUpV`) and the Lotek parser reads the result, so dates, 0/0 no-fix rows and extras are handled once. `FixType`
+  `BkUpV`) and the Lotek parser reads the result, so 0/0 no-fix rows and extras are handled once. `RecDateTime` is
+  first turned into ISO UTC: ISO is taken as is, and a slash date is read month-first (.NET's en-US default;
+  UNVERIFIED), so a window whose days are all 12 or less never stops the parser. `FixType`
   is a code whose labels are not public, so `Fix Status` is left blank and the fix type is `GPS`; a fix imported
   from a CSV export (`3D-V Fix`) and pulled by the API therefore gets two keys (see the PR's questions).
 - Cursor: `{"<device id>": "<newest fix time>"}`; it never moves back.
