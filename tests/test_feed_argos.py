@@ -72,7 +72,8 @@ def test_the_window_never_exceeds_20_days(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", content=soap(CSV))
     pull = client(("171001", "argos", datetime(2026, 6, 1, tzinfo=UTC), None)).pull(None, NOW)
     assert fields(httpx_mock.get_requests()[0])["nbDaysFromNow"] == "20"
-    assert "limited to 20 days" in pull.note
+    assert pull.warnings == ["platform:171001: asked for 20 days, the most ArgosWS keeps; older data needs a file "
+                             "import"]  # watch logs it at WARNING
 
 
 def test_a_program_is_one_call_and_platforms_are_one_each(httpx_mock):

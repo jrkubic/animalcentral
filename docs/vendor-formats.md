@@ -311,7 +311,10 @@ Calcul freq : 401 650000.6 Hz Altitude : 213 m
   otherwise), `nbDaysFromNow`, `displayLocation=true`, `displayDiagnostic=true` (the error ellipse columns),
   `showHeader=true`. `nbPassByPtt` is not sent; its default is UNVERIFIED.
 - `nbDaysFromNow` = whole days from a day before the cursor (else the first `deploy_on`) to now, at most 20. A longer
-  gap is cut to 20 days and said so in the run message: older data needs a file import.
+  gap is cut to 20 days, logged as a WARNING and noted in the run message: older data needs a file import.
+- Error 2 ("max response", the answer would be too big) fails that program's or platform's call; the others still
+  import. Nothing splits the window yet: with `program` set, try without it (one call per platform), or import a
+  file. How big "too big" is: UNVERIFIED.
 - The answer's `<return>` element (any prefix, plain or inside the multipart/related XOP body) is parsed as XML to
   unescape it. When it holds `<data><errors>`: code 4 is "no data", code 3 "check credentials", anything else fails
   the pull. A response without `<return>` fails with the SOAP fault reason, redacted. The CSV is imported as getCsv

@@ -85,7 +85,7 @@ class Client(FeedClient):
 
     def _pull(self, pull: Pull, now: datetime) -> None:
         pull.vendor = "argos"
-        notes, calls = [], 0
+        calls = 0
         for key, field, value, deployments in self.targets():
             if not deployments:
                 continue
@@ -95,9 +95,11 @@ class Client(FeedClient):
                 continue  # ended, or ended before the oldest day ArgosWS still holds
             days = max(1, math.ceil((now - start) / timedelta(days=1)))
             if days > MAX_DAYS:
-                notes.append(f"{key} limited to {MAX_DAYS} days (older data: import a file)")
+                # data that ArgosWS no longer holds: a WARNING in the log, not just a note on an "ok" run
+                pull.warnings.append(f"{key}: asked for {MAX_DAYS} days, the most ArgosWS keeps; older data needs "
+                                     "a file import")
                 days = MAX_DAYS
             calls += 1
             self.attempt(pull, key, lambda key=key, field=field, value=value, days=days:
                          self._call(pull, key, field, value, days, now))
-        pull.note = "; ".join([f"{len(pull.inputs)} of {calls} calls returned data", *notes])
+        pull.note = f"{len(pull.inputs)} of {calls} calls returned data"
