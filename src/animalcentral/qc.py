@@ -97,5 +97,6 @@ def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEE
     counts = dict(conn.execute(COUNTS).fetchone())
     conn.execute("refresh materialized view concurrently tiles.tracks")
     conn.execute("refresh materialized view concurrently tiles.receiver_detections")
+    conn.execute("refresh materialized view concurrently tiles.event_density")
     conn.commit()
     return counts

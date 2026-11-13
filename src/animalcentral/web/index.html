@@ -25,12 +25,14 @@
         <option value="metadata_only">Metadata only</option>
       </select>
     </label>
+    <label class="check"><input type="checkbox" id="density" checked> Show density when zoomed out</label>
     <div class="row">
       <label>From year <input id="start" type="number" min="1980" max="2030" placeholder="any"></label>
       <label>To year <input id="end" type="number" min="1980" max="2030" placeholder="any"></label>
     </div>
     <a id="export" class="button" href="#">Download CSV for this view</a>
     <p class="legend">Solid outlines: data you can download. Dashed: metadata only (contact the owner).
+      Purple haze: how many fixes were recorded there (zoomed out; tracks take over from zoom 9 to 10.5, or untick the box above to see tracks at every zoom).
       Lines: tracks (light-level geolocator fixes, accurate only to ~150 km, are in the CSV but not drawn). Dots: acoustic receivers that detected animals.
       Studies whose license restricts redistribution are left out of the CSV.</p>
   </aside>

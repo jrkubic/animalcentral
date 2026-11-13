@@ -28,6 +28,7 @@ TILE_PROPS = {
     "tracks": {"uid", "study_uid", "source", "scientific_name", "sensor_type", "t_start", "t_end", "n_points"},
     "receiver_detections": {"uid", "study_uid", "source", "scientific_name", "n_detections", "n_individuals",
                             "t_start", "t_end"},
+    "event_density": {"source", "scientific_name", "t_start", "t_end", "n"},
 }
 
 
@@ -61,9 +62,10 @@ def test_script_parses():
     subprocess.run(["node", "--check", str(WEB_DIR / "app.js")], check=True)
 
 
-def test_martin_declares_the_three_sources():
+def test_martin_declares_the_four_sources():
     assert martin_functions() == {"study_footprints": "study_footprints_mvt", "tracks": "tracks_mvt",
-                                  "receiver_detections": "receiver_detections_mvt"}
+                                  "receiver_detections": "receiver_detections_mvt",
+                                  "event_density": "event_density_mvt"}
     assert "tables:" not in MARTIN_YAML  # Martin's table queries return empty tiles at the antimeridian
 
 
@@ -186,3 +188,41 @@ def test_date_filter_properties_are_whole_numbers(db):
             "join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace "
             "where n.nspname = 'tiles' and c.relname = %s and a.attname in ('t_start', 't_end')", (view,))}
         assert types == {"t_start": "bigint", "t_end": "bigint"}, view
+
+
+@pytest.mark.db
+def test_density_counts_the_fixes_the_map_draws(db):
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.event += [event(f"e{i}", dep, -75.0 + i * 0.001, 35.0, minutes=10 * i) for i in range(5)]  # 2020
+    m.event += [event("next-year", dep, -75.0, 35.0, minutes=60 * 24 * 365)]  # 2021
+    m.event += [event("rx", dep, -75.5, 35.5, sensor="acoustic", lc="receiver")]  # detections count too
+    m.event += [event("dep", dep, -75.0, 35.0, sensor="deployment", lc="user"),  # left out, as on the map
+                event("geo", dep, -75.0, 35.0, sensor="light-level", lc=None),
+                event("bad", dep, -75.0, 35.0, minutes=5, lc="Z")]  # QC flags it low_argos_class
+    write(db, m)
+    db.commit()
+    run_qc(db)
+    rows = db.execute("select band, sum(n) as n from tiles.event_density group by band order by band").fetchall()
+    assert rows == [{"band": 3, "n": 7}, {"band": 5, "n": 7}, {"band": 7, "n": 7}, {"band": 9, "n": 7}]
+    years = db.execute("select t_start, t_end, sum(n) as n from tiles.event_density where band = 9 "
+                       "and scientific_name is not null and n > 0 group by 1, 2 order by 1").fetchall()
+    assert [(r["t_start"], r["t_end"]) for r in years][:2] == [(1577836800, 1609459200), (1609459200, 1640995200)]
+
+
+@pytest.mark.db
+def test_density_tiles_use_the_band_for_their_zoom(tile_data, db):
+    def cells(z, x, y):
+        return db.execute("select count(*) as n from tiles.event_density d where d.band = %s and d.geom && "
+                          "ST_TileEnvelope(%s, %s, %s, margin => 64.0 / 4096)", ({3: 3, 5: 5, 7: 7, 9: 9}[z], z, x, y)
+                          ).fetchone()["n"]
+    for z, x, y in [(3, 2, 3), (5, 9, 12), (7, 37, 50), (9, 149, 202)]:
+        tile = tile_data("event_density", z, x, y)
+        assert mvt_has(tile, "event_density", {"n"}) and cells(z, x, y) > 0, z
+    # finer cells at higher zoom: the fixture's 60 fixes along 1.2 degrees share fewer cells at z3 than at z7
+    n3 = db.execute("select count(*) as n from tiles.event_density where band = 3").fetchone()["n"]
+    n7 = db.execute("select count(*) as n from tiles.event_density where band = 7").fetchone()["n"]
+    assert n3 < n7
+    assert tile_data("event_density", 11, 597, 811) == b""  # the page has faded density out by then
+    assert tile_data("tracks", 11, 597, 811) != b""  # (that tile does hold the fixture)
+

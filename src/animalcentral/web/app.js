@@ -55,9 +55,23 @@ const LAYERS = [
   ["study-outline-download", "study", ["all", OUTLINED, DOWNLOAD]],
   ["study-outline-meta", "study", ["all", OUTLINED, ["!", DOWNLOAD]]],
   ["study-point", "study", geom("Point")],
+  ["density", "track", null], // density cells carry the same source / scientific_name / t_start / t_end as tracks
   ["tracks", "track", null],
   ["detections", "track", null],
 ];
+
+// Zoomed out, 16M fixes drawn as lines paint the coast solid, so a density heatmap stands in for the tracks: tracks
+// fade in from zoom 9 to 10.5 as the heatmap fades out. Unticking the box brings back tracks at every zoom.
+const TRACK_OPACITY = ["interpolate", ["linear"], ["zoom"], 3, 0.35, 6, 0.5, 9, 0.75];
+const TRACK_OPACITY_WITH_DENSITY = ["interpolate", ["linear"], ["zoom"], 9, 0, 10.5, 0.6, 11.5, 0.75];
+
+function applyDensity() {
+  const on = $("density").checked;
+  map.setLayoutProperty("density", "visibility", on ? "visible" : "none");
+  // Below zoom 9 the tracks are hidden outright, not just transparent, so they cannot be clicked unseen.
+  map.setLayerZoomRange("tracks", on ? 9 : 0, 24);
+  map.setPaintProperty("tracks", "line-opacity", on ? TRACK_OPACITY_WITH_DENSITY : TRACK_OPACITY);
+}
 
 function apply() {
   const f = filters();
@@ -209,6 +223,20 @@ map.on("load", async () => {
   map.addLayer({ id: "study-point", type: "circle", ...fp, paint: { "circle-color": COLOR, "circle-radius": 5,
     "circle-stroke-color": "#ffffff", "circle-stroke-width": 1.5,
     "circle-opacity": ["case", DOWNLOAD, 0.9, 0.35] } });
+  map.addSource("density", { type: "vector", url: `${TILES}/event_density` });
+  map.addLayer({ id: "density", type: "heatmap", source: "density", "source-layer": "event_density", maxzoom: 11,
+    paint: {
+      // A cell can hold one fix or a million: weigh by log so one busy colony does not wash out everything else.
+      // Tuned on the 18.7M-fix pilot load so hotspots (Delmarva, the NC capes, Florida) stand out unsaturated.
+      "heatmap-weight": ["interpolate", ["linear"], ["ln", ["+", 1, ["get", "n"]]], 0, 0, 14, 1],
+      // Finer cells hold fewer fixes each, so intensity rises with zoom to keep the heat equally strong.
+      "heatmap-intensity": ["interpolate", ["linear"], ["zoom"], 0, 0.12, 4, 0.25, 6, 0.6, 8, 1.3, 10, 2.2],
+      "heatmap-radius": ["interpolate", ["linear"], ["zoom"], 0, 4, 3, 8, 5, 12, 7, 16, 10, 24],
+      "heatmap-opacity": ["interpolate", ["linear"], ["zoom"], 9, 0.85, 10.5, 0],
+      // Purples, so the heat never reads as a source colour (orange, blue, green).
+      "heatmap-color": ["interpolate", ["linear"], ["heatmap-density"],
+        0, "rgba(252,251,253,0)", 0.15, "#dadaeb", 0.35, "#bcbddc", 0.55, "#9e9ac8", 0.75, "#756bb1", 1, "#54278f"],
+    } });
   map.addLayer({ id: "tracks", type: "line", source: "tracks", "source-layer": "tracks",
     // Thin and see-through when zoomed out, where thousands of tracks overlap; full weight from zoom 9.
     paint: { "line-color": COLOR,
@@ -217,7 +245,9 @@ map.on("load", async () => {
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
-  document.querySelectorAll("#panel select, #panel input").forEach((el) => el.addEventListener("change", apply));
+  document.querySelectorAll("#panel select, #panel input:not(#density)").forEach((el) => el.addEventListener("change", apply));
+  $("density").addEventListener("change", applyDensity);
+  applyDensity();
   map.on("moveend", updateExport);
   apply();
   try {
