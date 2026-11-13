@@ -24,7 +24,11 @@ STUDY_ID = "demo-carolina"
 EARTH_M = 6_371_008.8
 # Approximate outline of the Kitty Hawk wind energy area off Corolla, NC (about 44 km offshore, ~500 km2).
 # Hand-drawn for the demo: not the official BOEM lease boundary.
-WEA_WKT = "POLYGON((-75.34 36.2,-75.1 36.17,-75.07 36.4,-75.31 36.43,-75.34 36.2))"
+WEA_RING = [(-75.34, 36.2), (-75.1, 36.17), (-75.07, 36.4), (-75.31, 36.43), (-75.34, 36.2)]
+WEA_WKT = "POLYGON((" + ",".join(f"{x:g} {y:g}" for x, y in WEA_RING) + "))"
+WEA_FILE = "kitty-hawk-wea-approx.geojson"
+WEA_NOTE = ("APPROXIMATE outline, hand-drawn for the animalcentral demo. It is not the official BOEM lease boundary: "
+            "do not use it for anything real.")
 # One-sigma Argos error per axis (m), by location class: the order of magnitude field calibrations report.
 ARGOS_SD = {"3": 250, "2": 500, "1": 1000, "0": 2500, "A": 2500, "B": 5000, "Z": 15000}
 MESSAGES = {"3": (4, 9), "2": (4, 7), "1": (4, 6), "0": (4, 5), "A": (3, 3), "B": (1, 2), "Z": (1, 2)}
@@ -121,6 +125,7 @@ class Turtle:
     deploy_id: str
     animal: str
     deploy_on: datetime
+    deploy_off: datetime
     last_tx: datetime  # the tag's last transmission
     waypoints: list[tuple[datetime, float, float]]
     still: tuple[datetime, datetime, float, float] | None = None  # stays put: (from, to, lon, lat)
@@ -129,20 +134,22 @@ class Turtle:
 
 TURTLE_LC = {"3": 4, "2": 7, "1": 10, "0": 9, "A": 26, "B": 39, "Z": 5}
 TURTLES = [
-    Turtle("235617", "LH2024_01", "LH-01", at("2024-06-03 13:20"), at("2024-10-31 23:00"), [
+    Turtle("235617", "LH2024_01", "LH-01", at("2024-06-03 13:20"), at("2024-11-01 00:00"), at("2024-10-31 23:00"), [
         (at("2024-06-03 13:20"), -75.30, 35.12), (at("2024-07-01 00:00"), -75.15, 35.55),
-        (at("2024-08-01 00:00"), -75.40, 35.95), (at("2024-08-12 00:00"), -75.22, 36.29),
-        (at("2024-08-18 00:00"), -75.19, 36.31), (at("2024-08-24 00:00"), -74.85, 36.45),
+        (at("2024-08-01 00:00"), -75.40, 35.95), (at("2024-08-10 12:00"), -75.30, 35.98),
+        (at("2024-08-12 00:00"), -75.24, 36.15), (at("2024-08-12 12:00"), -75.22, 36.27),
+        (at("2024-08-17 18:00"), -75.16, 36.32), (at("2024-08-18 12:00"), -74.97, 36.36),
+        (at("2024-08-24 00:00"), -74.85, 36.45),
         (at("2024-09-20 00:00"), -74.95, 35.90), (at("2024-10-15 00:00"), -75.30, 35.25),
         (at("2024-10-31 23:00"), -75.45, 35.05)],
         note="Forages off Cape Hatteras, then moves north and spends about a week (12-18 August) inside the "
              "approximate Kitty Hawk wind energy area before leaving to the east and heading back south."),
-    Turtle("235618", "LH2024_02", "LH-02", at("2024-06-05 15:05"), at("2024-09-14 06:40"), [
+    Turtle("235618", "LH2024_02", "LH-02", at("2024-06-05 15:05"), at("2024-11-30 00:00"), at("2024-09-14 06:40"), [
         (at("2024-06-05 15:05"), -76.35, 34.45), (at("2024-07-10 00:00"), -76.10, 34.30),
         (at("2024-08-15 00:00"), -75.75, 34.75), (at("2024-09-14 06:40"), -75.50, 34.95)],
         note="Ranges from Cape Lookout towards Cape Hatteras. Its tag goes silent on 14 September: no "
              "transmissions after 06:40 UTC, while the deployment runs to 30 November."),
-    Turtle("235619", "LH2024_03", "LH-03", at("2024-06-08 12:40"), at("2024-10-31 23:00"), [
+    Turtle("235619", "LH2024_03", "LH-03", at("2024-06-08 12:40"), at("2024-11-01 00:00"), at("2024-10-31 23:00"), [
         (at("2024-06-08 12:40"), -75.40, 35.65), (at("2024-07-15 00:00"), -75.30, 35.75),
         (at("2024-08-20 06:00"), -75.48, 35.88), (at("2024-08-27 06:00"), -75.48, 35.88),
         (at("2024-09-25 00:00"), -75.20, 35.45), (at("2024-10-31 23:00"), -75.55, 34.95)],
@@ -463,8 +470,31 @@ def _toml_time(t: datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+# Alert rules that catch the three turtle scenarios and nothing else (tests/test_demo.py checks the exact set). All
+# three are for the turtles: the shark's and seal's tags report too rarely for a 48 h silence rule, and the shark
+# swims past the wind energy area.
+ALERTS = [
+    {"id": "kitty-hawk-wea", "kind": "geofence", "name": "Turtle in the Kitty Hawk wind energy area",
+     "area": WEA_FILE, "area_name": "Kitty Hawk WEA (approximate)", "on": "enter", "species": ["Caretta caretta"]},
+    {"id": "turtle-silence", "kind": "silence", "name": "Turtle tag silent for 48 h", "hours": 48,
+     "species": ["Caretta caretta"]},
+    {"id": "turtle-stationary", "kind": "stationary", "name": "Turtle stationary: possible mortality or shed tag",
+     "radius_m": 200, "hours": 72, "severity": "critical", "species": ["Caretta caretta"]},
+]
+
+
+def _toml_value(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False)  # strings, numbers and lists of strings read the same in TOML
+
+
+def wea_geojson() -> str:
+    feature = {"type": "Feature", "properties": {"name": "Kitty Hawk wind energy area (approximate)", "note": WEA_NOTE},
+               "geometry": {"type": "Polygon", "coordinates": [[list(p) for p in WEA_RING]]}}
+    return json.dumps({"type": "FeatureCollection", "features": [feature]}, indent=2) + "\n"
+
+
 def team_toml() -> str:
-    deployments = [(t.ptt, "wildlife_computers", t.animal, "Caretta caretta", t.deploy_on, at("2024-11-30 00:00"))
+    deployments = [(t.ptt, "wildlife_computers", t.animal, "Caretta caretta", t.deploy_on, t.deploy_off)
                    for t in TURTLES]
     deployments += [(b.device_id, "lotek", b.animal, "Pandion haliaetus", b.deploy_on, None) for b in OSPREYS]
     deployments += [(SHARK["platform"], "argos", SHARK["animal"], "Carcharhinus plumbeus", SHARK["deploy_on"],
@@ -487,6 +517,11 @@ def team_toml() -> str:
                   f'species = "{species}"', f"deploy_on = {_toml_time(on)}"]
         if off:
             lines.append(f"deploy_off = {_toml_time(off)}")
+    for rule in ALERTS:
+        lines += ["", "[[alert]]"] + [f"{k} = {_toml_value(v)}" for k, v in rule.items()]
+    lines += ["", "# Alert openings and closings are printed by watch and `alerts --notify`, and POSTed as JSON to",
+              "# webhook_url when it is set.", "[notify]", '# webhook_url = "https://hooks.example.org/animalcentral"',
+              'map_url = "http://localhost:8000/"  # the map link in each notification']
     return "\n".join(lines) + "\n"
 
 
@@ -498,10 +533,11 @@ def readme(counts: dict[str, int]) -> str:
 
 Everything here is made up: the animals, the tags, the positions and the people. `scripts/make_demo.py` writes it
 from a fixed random seed, so it is the same on every run. Use it to try the import, the map, the live-feed loop and
-(in the next PR) the alerts without a vendor account:
+the alerts without a vendor account:
 
 ```
 uv run animalcentral import demo/team.toml demo/
+uv run animalcentral alerts demo/team.toml --rebuild              # the alerts in the demo's history (see Alerts)
 uv run animalcentral watch demo/team.toml --replay demo/ --once   # the files as if pulled by the vendor feeds
 ```
 
@@ -519,16 +555,35 @@ messages (a pass repeats its location on every message) and Kinéis messages.
 ## Loggerhead turtles (*Caretta caretta*), Wildlife Computers SPOT tags, June-October 2024
 
 Mostly Argos locations with a realistic class mix, plus a few FastGPS fixes, off North Carolina. Each turtle carries
-one of the scenarios the alert rules (next PR) are built to catch:
+one of the scenarios the demo's alert rules catch (see Alerts):
 
 {turtle_notes}
 
-Approximate Kitty Hawk wind energy area used for LH-01 (**approximate, hand-drawn for the demo, not the official
-lease boundary**):
+LH-01 and LH-03 come off on 1 November, just after their last transmissions; LH-02's deployment runs to 30 November.
+
+Approximate Kitty Hawk wind energy area used for LH-01, also in `{WEA_FILE}` (**approximate, hand-drawn for the
+demo, not the official lease boundary**):
 
 ```
 {WEA_WKT}
 ```
+
+## Alerts
+
+`team.toml` has three `[[alert]]` rules, all for the turtles. `animalcentral alerts demo/team.toml --rebuild` finds
+exactly these episodes (`tests/test_demo.py` checks the set), and the map shows them in its Alerts panel:
+
+| Animal | Rule | Opens | Closes |
+|---|---|---|---|
+| LH-01 | `kitty-hawk-wea`: geofence, enter (warning) | 12 Aug 2024, first fix inside | 18 Aug, first fix outside |
+| LH-02 | `turtle-silence`: 48 h (warning) | 16 Sep, 48 h after the last fix (14 Sep) | 30 Nov, deployment ends |
+| LH-03 | `turtle-stationary`: 200 m, 72 h (critical) | 20 Aug, first fix of the still spell | 27 Aug, moved 200+ m |
+
+Nothing else fires. The shark's and the seal's tags report too rarely for a 48 h silence rule, and the shark swims
+through the wind energy area, so the rules are restricted to `species = ["Caretta caretta"]`. The silence rule counts
+the turtles' QC-flagged class B and Z fixes (a poor position still shows that the tag transmits); the geofence and
+stationary rules ignore them. `[notify]` has a commented-out `webhook_url`: set it to receive each alert opening and
+closing as JSON from `watch` or `alerts --notify`.
 
 ## Ospreys (*Pandion haliaetus*), Lotek GPS collars, September-October 2024
 
@@ -564,6 +619,7 @@ def main(out: Path) -> dict[str, int]:
     writers = [write_wc, write_lotek, write_argos, write_kineis]
     counts = {name: write(rng, out / name) for (name, _), write in zip(FILES, writers)}
     (out / "team.toml").write_bytes(team_toml().encode())
+    (out / WEA_FILE).write_bytes(wea_geojson().encode())
     (out / "README.md").write_bytes(readme(counts).encode())
     return counts
 
