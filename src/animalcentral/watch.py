@@ -299,16 +299,14 @@ def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: 
             else:
                 with connect() as conn:
                     failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
-            if once:
+            if once or stop.is_set():  # Ctrl-C stops between cycles, and the exit status still tells of a failure
                 return failed
-            if stop.is_set():
-                return False
             wake = started + every
             echo(f"next cycle at {wake:%H:%M:%S} UTC (Ctrl-C to stop)")
             while not stop.is_set() and (left := (wake - clock()).total_seconds()) > 0:
                 sleep(min(left, 1.0))  # short naps, so Ctrl-C (which sets stop) is seen within a second
             if stop.is_set():
-                return False
+                return failed
     finally:
         for client in https.values():
             client.close()

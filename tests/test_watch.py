@@ -376,3 +376,18 @@ def test_http_clients_are_closed_when_watch_ends(db, team, tmp_path, monkeypatch
     watch.watch(lambda: _NoClose(db), tmp_path / "team.toml", every=HOUR, once=True, tiles_every=HOUR,
                 echo=lambda s: None)
     assert FakeHttp.made and all(h.closed for h in FakeHttp.made)
+
+
+def test_stopping_after_a_failed_cycle_still_reports_the_failure(tmp_path, monkeypatch):
+    (tmp_path / "team.toml").write_text(TEAM, encoding="utf-8")
+    stop = threading.Event()
+
+    def failing_cycle(*a, **kw):
+        stop.set()  # Ctrl-C during the cycle
+        c = watch.Cycle(kw["now"])
+        c.failed_steps.append("qc: boom")
+        return c
+    monkeypatch.setattr(watch, "run_cycle", failing_cycle)
+    assert watch.watch(lambda: _NoClose(None), tmp_path / "team.toml", every=HOUR, once=False, tiles_every=HOUR,
+                       stop=stop, clock=lambda: T0, echo=lambda s: None) is True
+
