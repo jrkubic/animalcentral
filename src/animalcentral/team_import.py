@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import re
 import zipfile
 from collections import Counter
@@ -99,23 +100,28 @@ def _older_runs(names: list[str]) -> dict[str, str]:
     return {name: "older solver run" for name, (group, run) in runs.items() if run < newest[group]}
 
 
-def _expand(path: Path, explicit: bool) -> Iterator[Input]:
-    if path.suffix.lower() != ".zip":
-        yield Input(str(path), path.read_bytes(), explicit)
-        return
-    with zipfile.ZipFile(path) as z:
+def zip_inputs(name: str, source: Path | bytes) -> Iterator[Input]:
+    """The members of a zip, from a file or from bytes a feed pulled (a WC portal zip), named `<name>!<member>`."""
+    with zipfile.ZipFile(io.BytesIO(source) if isinstance(source, bytes) else source) as z:
         members = {m.filename: m for m in z.infolist() if not m.is_dir()
                    and PurePosixPath(m.filename).suffix.lower() in EXTENSIONS}
         older = _older_runs(list(members))
-        for name in sorted(members):
-            info = members[name]
-            if PurePosixPath(name).suffix.lower() == ".zip":
+        for member in sorted(members):
+            info = members[member]
+            if PurePosixPath(member).suffix.lower() == ".zip":
                 skip = "a zip inside a zip (unzip it first)"
             elif info.file_size > MAX_MEMBER_BYTES:  # the declared size, so nothing is inflated to find out
                 skip = f"larger than {MAX_MEMBER_BYTES // 1_000_000} MB unzipped"
             else:
-                skip = older.get(name)
-            yield Input(f"{path}!{name}", None if skip else z.read(name), False, skip)
+                skip = older.get(member)
+            yield Input(f"{name}!{member}", None if skip else z.read(member), False, skip)
+
+
+def _expand(path: Path, explicit: bool) -> Iterator[Input]:
+    if path.suffix.lower() != ".zip":
+        yield Input(str(path), path.read_bytes(), explicit)
+        return
+    yield from zip_inputs(str(path), path)
 
 
 def read_inputs(paths: Iterable[str | Path]) -> Iterator[Input]:
@@ -247,13 +253,14 @@ def reresolve(conn: psycopg.Connection, team: Team, run_id: int | None) -> int:
         changed += put_changed(conn, SOURCE, "fix", updates, run_id, ignore=("file",), rank=REVISION)
 
 
-def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path], run_id: int | None,
-                vendor: str | None = None, date_order: str | None = None) -> list[FileResult]:
-    """Write the study, deployments and every file's fixes; commit after each file."""
+def import_inputs(conn: psycopg.Connection, team: Team, inputs: Iterable[Input], run_id: int | None,
+                  vendor: str | None = None, date_order: str | None = None) -> list[FileResult]:
+    """Write the study, deployments and every input's fixes; commit after each file. The one path for files on
+    disk and data pulled by `watch`, so both give the same keys."""
     write_catalog(conn, team, run_id)
     conn.commit()
     results, seen = [], {}
-    for item in read_inputs(paths):
+    for item in inputs:
         if item.skip:
             results.append(FileResult(item.name, error=item.skip, ignored=True))
             continue
@@ -263,3 +270,9 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
     reresolve(conn, team, run_id)
     conn.commit()
     return results
+
+
+def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path], run_id: int | None,
+                vendor: str | None = None, date_order: str | None = None) -> list[FileResult]:
+    """Import files, folders and zips (see read_inputs)."""
+    return import_inputs(conn, team, read_inputs(paths), run_id, vendor, date_order)

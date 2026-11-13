@@ -401,3 +401,35 @@ def test_rows_sharing_a_key_are_counted_not_dropped_silently(db, run, tmp_path):
     result = run(other, third)
     line = {name: next(x for x in result.output.splitlines() if name in x) for name in (other.name, third.name)}
     assert "same second" not in line[other.name] and "same second as another fix 1" in line[third.name]
+
+
+def test_a_zip_in_memory_is_read_like_a_zip_file(tmp_path):
+    archive = tmp_path / "164825.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for member in ("164825-Locations.csv", "PV16-164825-1-Locations.csv", "PV16-164825-2-Locations.csv"):
+            z.writestr(member, "x")
+    from_bytes = [(i.name, i.data, i.explicit, i.skip)
+                  for i in team_import.zip_inputs("feed/164825.zip", archive.read_bytes())]
+    from_file = [(i.name.replace(str(archive), "feed/164825.zip"), i.data, i.explicit, i.skip)
+                 for i in team_import.read_inputs([tmp_path])]
+    assert from_bytes == from_file and len(from_bytes) == 3
+
+
+@pytest.mark.db
+def test_import_inputs_stores_what_a_file_import_would(db, run, tmp_path):
+    from animalcentral.team import load_team
+    archive = tmp_path / "222222.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("LH2024_B-222222-1-Locations.csv", (FIXTURES / "wc-2024-1-Locations.csv").read_bytes())
+    assert run(archive).exit_code == 0
+    stored = db.execute("select source_key, payload - 'file' as p from raw.record where kind = 'fix' "
+                        "order by 1").fetchall()
+    db.execute("truncate raw.record")
+    db.commit()
+    team = load_team(tmp_path / "team.toml")
+    results = team_import.import_inputs(db, team, team_import.zip_inputs("feed:wc/222222.zip", archive.read_bytes()),
+                                        None)
+    assert [(r.name, r.fixes, r.error) for r in results] == [("feed:wc/222222.zip!LH2024_B-222222-1-Locations.csv",
+                                                              5, None)]
+    assert db.execute("select source_key, payload - 'file' as p from raw.record where kind = 'fix' "
+                      "order by 1").fetchall() == stored
