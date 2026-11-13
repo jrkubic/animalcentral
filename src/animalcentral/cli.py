@@ -191,9 +191,12 @@ def _import_summary(results: list[FileResult], team_file: Path) -> None:
     for r in results:
         if not r.ignored:
             typer.echo(r.line())
-    ignored = [Path(r.name.split("!")[-1]).name for r in results if r.ignored]
-    if ignored:
-        typer.echo(f"  not vendor location files, left out: {_listed(ignored)}")
+    left_out: dict[str, list[str]] = {}
+    for r in results:
+        if r.ignored:  # a reason per file; "not a recognised vendor file" covers a portal zip's other CSVs
+            left_out.setdefault(r.error or "", []).append(Path(r.name.split("!")[-1]).name)
+    for reason, names in sorted(left_out.items()):
+        typer.echo(f"  left out ({reason}): {_listed(names)}")
     unresolved = sum(r.unresolved for r in results)
     if unresolved:
         typer.echo(f"{unresolved} fixes have no deployment in {team_file}. They are stored and listed as mapping "

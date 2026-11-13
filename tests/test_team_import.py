@@ -77,6 +77,10 @@ def test_other_files_are_not_detected(name, text):
     assert detect(name, text) is None
 
 
+def listing(paths):
+    return [(Path(i.name).name, i.explicit, i.skip) for i in team_import.read_inputs(paths)]
+
+
 def test_folders_and_zips_keep_the_latest_wc_solver_run(tmp_path):
     folder = tmp_path / "in"
     folder.mkdir()
@@ -86,12 +90,44 @@ def test_folders_and_zips_keep_the_latest_wc_solver_run(tmp_path):
         for member in ("164825-Locations.csv", "PV16-164825-1-Locations.csv", "PV16-164825-2-Locations.csv",
                        "164825-Argos.csv", "164825-Behavior.csv"):
             z.writestr(member, "x")
-    names = [(Path(n).name, explicit) for n, _, explicit in team_import.read_inputs([folder])]
-    # un-numbered Locations (newest Argos rows) plus the highest solver run (FastGPS); run 1 is dropped
-    assert names == [("164825.zip!164825-Argos.csv", False), ("164825.zip!164825-Behavior.csv", False),
-                     ("164825.zip!164825-Locations.csv", False), ("164825.zip!PV16-164825-2-Locations.csv", False),
-                     ("lotek.csv", False)]
-    assert [explicit for _, _, explicit in team_import.read_inputs([folder / "lotek.csv"])] == [True]
+    # un-numbered Locations (newest Argos rows) plus the highest solver run (FastGPS); run 1 is left out, and said so
+    assert listing([folder]) == [
+        ("164825.zip!164825-Argos.csv", False, None), ("164825.zip!164825-Behavior.csv", False, None),
+        ("164825.zip!164825-Locations.csv", False, None),
+        ("164825.zip!PV16-164825-1-Locations.csv", False, "older solver run"),
+        ("164825.zip!PV16-164825-2-Locations.csv", False, None), ("lotek.csv", False, None)]
+    assert listing([folder / "lotek.csv"]) == [("lotek.csv", True, None)]
+
+
+@pytest.mark.parametrize("names", [
+    ["Turtle-01-Locations.csv", "Turtle-02-Locations.csv"],  # ids with a hyphen are not solver runs
+    ["PV16-164825-1-Locations.csv", "PV16-164830-1-Locations.csv"],  # two deployments' first runs
+    ["Seal-01-Locations.csv", "Turtle-01-Locations.csv"],
+    ["164825-1-Locations.csv", "164825-2-Locations.csv"],  # runs with no un-numbered file: nothing to group by
+])
+def test_files_that_only_look_like_solver_runs_are_all_kept(tmp_path, names):
+    for name in names:
+        (tmp_path / name).write_text("x")
+    assert [skip for _, _, skip in listing([tmp_path])] == [None] * len(names)
+
+
+def test_a_run_of_an_exact_id_is_grouped_with_it(tmp_path):
+    for name in ("Turtle-Locations.csv", "Turtle-1-Locations.csv", "Turtle-2-Locations.csv"):
+        (tmp_path / name).write_text("x")
+    assert listing([tmp_path]) == [("Turtle-1-Locations.csv", False, "older solver run"),
+                                   ("Turtle-2-Locations.csv", False, None), ("Turtle-Locations.csv", False, None)]
+
+
+def test_nested_and_oversized_zip_members_are_left_out(tmp_path, monkeypatch):
+    monkeypatch.setattr(team_import, "MAX_MEMBER_BYTES", 10)
+    archive = tmp_path / "a.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("inner.zip", "x")
+        z.writestr("big-Locations.csv", "x" * 11)
+        z.writestr("ok.csv", "x" * 10)
+    assert listing([archive]) == [("a.zip!big-Locations.csv", False, "larger than 0 MB unzipped"),
+                                  ("a.zip!inner.zip", False, "a zip inside a zip (unzip it first)"),
+                                  ("a.zip!ok.csv", False, None)]
 
 
 class _NoClose:

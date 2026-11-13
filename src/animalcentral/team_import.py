@@ -13,7 +13,7 @@ import zipfile
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Iterable, Iterator
+from typing import Iterable, Iterator, NamedTuple
 
 import psycopg
 
@@ -26,8 +26,17 @@ from animalcentral.vendors.common import json_safe
 
 SOURCE = "team"
 EXTENSIONS = {".csv", ".txt", ".json", ".dia", ".diag", ".zip"}  # what a folder walk looks at
-WC_LOCATIONS = re.compile(r"^(?P<prefix>.+?)(?:-(?P<run>\d+))?-Locations\.csv$", re.I)
+WC_LOCATIONS = re.compile(r"^(?P<id>.+)-Locations\.csv$", re.I)
+WC_RUN = re.compile(r"^(?P<base>.+)-(?P<run>\d+)$")  # an id that may be `<id>-<solver run>`
+MAX_MEMBER_BYTES = 200_000_000  # a zip member bigger than this unzipped is not read (checked before reading)
 PAGE = 5000
+
+
+class Input(NamedTuple):
+    name: str
+    data: bytes | None  # None when the file is left out
+    explicit: bool  # named on the command line, rather than found in a folder or zip
+    skip: str | None = None  # why it is left out
 
 
 @dataclass
@@ -57,49 +66,67 @@ def decode(data: bytes) -> str:
         return data.decode("latin-1")  # ArgosWS declares ISO-8859-1 inside its payloads
 
 
-def _keep_latest_runs(names: list[str]) -> list[str]:
-    """WC zips can hold Locations files from several GPS solver runs (`<id>-N-Locations.csv`). Keep the
-    un-numbered file (Argos rows, newest) and the highest-numbered run (Argos plus solved FastGPS); identical Argos
-    rows collapse on their key. Files are grouped by folder and by the id's last '-' part, since the portal names
-    files by Ptt or by DeployID-Ptt."""
-    best: dict[tuple[str, str], int] = {}
+def _older_runs(names: list[str]) -> dict[str, str]:
+    """{name: reason} for WC Locations files to leave out: older GPS solver runs.
+
+    A portal zip can hold `<id>-Locations.csv` (Argos rows, the newest) and `<id>-N-Locations.csv` for each solver
+    run N (Argos plus solved FastGPS). The un-numbered file and the highest run are read. A file counts as run N of
+    `<id>` only when `<id>-Locations.csv` sits in the same folder, so ids that merely end in a number
+    (`Turtle-01`, `PV16-164825`) are never grouped. The portal names un-numbered files by Ptt and runs by
+    DeployID-Ptt, so a run of `<DeployID>-<Ptt>` also belongs to `<Ptt>` when `<Ptt>` is all digits."""
+    ids: dict[str, tuple[str, str]] = {}  # name -> (folder, id)
     for name in names:
         path = PurePosixPath(name.replace("\\", "/"))
-        m = WC_LOCATIONS.match(path.name)
-        if m and m.group("run"):
-            group = (str(path.parent), m.group("prefix").rsplit("-", 1)[-1])
-            best[group] = max(best.get(group, 0), int(m.group("run")))
-    kept = []
-    for name in names:
-        path = PurePosixPath(name.replace("\\", "/"))
-        m = WC_LOCATIONS.match(path.name)
-        if m and m.group("run"):
-            if int(m.group("run")) < best[(str(path.parent), m.group("prefix").rsplit("-", 1)[-1])]:
-                continue
-        kept.append(name)
-    return kept
+        if m := WC_LOCATIONS.match(path.name):
+            ids[name] = (str(path.parent), m.group("id").lower())
+    present = set(ids.values())
+    runs: dict[str, tuple[tuple[str, str], int]] = {}  # name -> (group, run)
+    for name, (folder, file_id) in ids.items():
+        if not (m := WC_RUN.match(file_id)):
+            continue
+        base, last = m.group("base"), m.group("base").rsplit("-", 1)[-1]
+        if (folder, base) in present:
+            runs[name] = ((folder, base), int(m.group("run")))
+        elif last.isdigit() and (folder, last) in present:
+            runs[name] = ((folder, last), int(m.group("run")))
+    newest: dict[tuple[str, str], int] = {}
+    for group, run in runs.values():
+        newest[group] = max(newest.get(group, 0), run)
+    return {name: "older solver run" for name, (group, run) in runs.items() if run < newest[group]}
 
 
-def _expand(path: Path, explicit: bool) -> Iterator[tuple[str, bytes, bool]]:
+def _expand(path: Path, explicit: bool) -> Iterator[Input]:
     if path.suffix.lower() != ".zip":
-        yield str(path), path.read_bytes(), explicit
+        yield Input(str(path), path.read_bytes(), explicit)
         return
     with zipfile.ZipFile(path) as z:
-        members = [m.filename for m in z.infolist() if not m.is_dir()
-                   and PurePosixPath(m.filename).suffix.lower() in EXTENSIONS - {".zip"}]
-        for member in sorted(_keep_latest_runs(members)):
-            yield f"{path}!{member}", z.read(member), False
+        members = {m.filename: m for m in z.infolist() if not m.is_dir()
+                   and PurePosixPath(m.filename).suffix.lower() in EXTENSIONS}
+        older = _older_runs(list(members))
+        for name in sorted(members):
+            info = members[name]
+            if PurePosixPath(name).suffix.lower() == ".zip":
+                skip = "a zip inside a zip (unzip it first)"
+            elif info.file_size > MAX_MEMBER_BYTES:  # the declared size, so nothing is inflated to find out
+                skip = f"larger than {MAX_MEMBER_BYTES // 1_000_000} MB unzipped"
+            else:
+                skip = older.get(name)
+            yield Input(f"{path}!{name}", None if skip else z.read(name), False, skip)
 
 
-def read_inputs(paths: Iterable[str | Path]) -> Iterator[tuple[str, bytes, bool]]:
-    """(name, bytes, explicit) for every file: a named file as is, a folder's files (recursively), a zip's members.
-    `explicit` is False for files found inside a folder or zip, where non-vendor files are expected."""
+def read_inputs(paths: Iterable[str | Path]) -> Iterator[Input]:
+    """Every file: a named file as is, a folder's files (recursively), a zip's members. Files left out (older WC
+    solver runs, nested zips, oversized members) come with `skip` set, so the summary can list them."""
     for given in paths:
         path = Path(given)
         if path.is_dir():
             found = [str(f) for f in sorted(path.rglob("*")) if f.is_file() and f.suffix.lower() in EXTENSIONS]
-            for name in _keep_latest_runs(found):
-                yield from _expand(Path(name), explicit=False)
+            older = _older_runs(found)
+            for name in found:
+                if name in older:
+                    yield Input(name, None, False, older[name])
+                else:
+                    yield from _expand(Path(name), explicit=False)
         elif path.is_file():
             yield from _expand(path, explicit=True)
         else:
@@ -191,8 +218,11 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
     write_catalog(conn, team, run_id)
     conn.commit()
     results, written = [], set()
-    for name, data, explicit in read_inputs(paths):
-        results.append(import_file(conn, team, name, data, explicit, run_id, vendor, written))
+    for item in read_inputs(paths):
+        if item.skip:
+            results.append(FileResult(item.name, error=item.skip, ignored=True))
+            continue
+        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, written))
         conn.commit()
     reresolve(conn, team, run_id)
     conn.commit()
