@@ -38,7 +38,7 @@ def looks_like(data: Any) -> bool:
     return first is not None and bool({"deviceUid", "deviceRef", "deviceMsgUid", "msgDatetime"} & set(first))
 
 
-def _when(m: dict, prefix: str) -> datetime | None:
+def when(m: dict, prefix: str) -> datetime | None:
     """`<prefix>Datetime` (with or without Z, UTC either way), else `<prefix>Ts` in epoch milliseconds."""
     if m.get(f"{prefix}Datetime"):
         return parse_ts(m[f"{prefix}Datetime"])
@@ -54,10 +54,10 @@ def _str(value: Any) -> str | None:
 def _doppler(out: Parsed, doppler: dict, m: dict, tag: str | None) -> None:
     """Keep the message's Doppler location. One location can arrive in several revisions: keep the highest, then
     the latest acquisition. Raises ValueError on an unreadable date."""
-    acquired = _when(m, "dopplerAcq") or datetime.min.replace(tzinfo=timezone.utc)
+    acquired = when(m, "dopplerAcq") or datetime.min.replace(tzinfo=timezone.utc)
     rank = (int(m.get("dopplerRevision") or 0), acquired)
     loc_id = _str(m.get("dopplerLocId")) or (m.get("dopplerDatetime"), m["dopplerLocLat"], m["dopplerLocLon"])
-    fix = {"tag": tag, "ts": _when(m, "doppler"), "lon": m["dopplerLocLon"], "lat": m["dopplerLocLat"],
+    fix = {"tag": tag, "ts": when(m, "doppler"), "lon": m["dopplerLocLon"], "lat": m["dopplerLocLat"],
            "sensor": "argos", "fix_type": "Doppler", "lc": (m.get("dopplerLocClass") or "").upper() or None,
            "error_m": positive(m.get("dopplerLocErrorRadius")),
            "extras": {"device_uid": _str(m.get("deviceUid")), "device_msg_uid": _str(m.get("deviceMsgUid")),
@@ -76,7 +76,7 @@ def _doppler(out: Parsed, doppler: dict, m: dict, tag: str | None) -> None:
 
 def _gps(out: Parsed, gps: dict, m: dict, tag: str | None) -> None:
     """Keep the message's GPS location. Raises ValueError on an unreadable date."""
-    ts = _when(m, "gpsLoc")
+    ts = when(m, "gpsLoc")
     if (tag, ts) in gps:
         out.skip("repeated location")  # a tag resends its last GPS fix with later messages
         return
