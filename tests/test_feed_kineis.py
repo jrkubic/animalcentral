@@ -188,3 +188,14 @@ def test_each_device_advances_its_own_cursor_and_a_failed_group_keeps_its_own(ht
     pull = client(*t).pull(json.dumps({"A1": "2026-11-13T09:00:00Z"}), NOW)
     assert list(pull.failures) == ["devices B2"]
     assert json.loads(pull.cursor) == {"A1": "2026-11-13T10:00:00Z"}
+
+
+def test_a_page_whose_messages_match_no_requested_device_is_a_warning(httpx_mock):
+    add_token(httpx_mock)
+    stray = {"deviceUid": 70499, "msgDatetime": "2026-11-13T10:00:00.000Z", "gpsLocLat": 41.5, "gpsLocLon": -70.0,
+             "gpsLocDatetime": "2026-11-13T10:00:00.000Z"}  # no deviceRef
+    httpx_mock.add_response(url=BULK, method="POST", json={"contents": [stray], "pageInfo": {"hasNextPage": False}})
+    pull = client().pull(None, NOW)
+    assert pull.cursor is None and len(pull.inputs) == 1
+    assert pull.warnings == ["devices 286541: a page of 1 messages matched none of the devices asked for (deviceRef "
+                             "missing or different); they are imported, but no cursor moved"]

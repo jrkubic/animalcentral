@@ -76,6 +76,11 @@ class Client(FeedClient):
                     ts = None
                 if ts and (ref not in latest or ts > latest[ref]):
                     latest[ref] = ts
+            matched = [m for m in data["contents"] if isinstance(m, dict) and str(m.get("deviceRef")) in devices]
+            if data["contents"] and not matched:  # imported, but nothing to move a cursor: worth a look
+                pull.warnings.append(f"devices {', '.join(devices)}: a page of {len(data['contents'])} messages "
+                                     "matched none of the devices asked for (deviceRef missing or different); they "
+                                     "are imported, but no cursor moved")
             info = data.get("pageInfo") or {}
             if not info.get("hasNextPage"):
                 break
