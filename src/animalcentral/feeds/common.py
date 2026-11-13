@@ -118,7 +118,7 @@ class FeedClient:
         first = min(d.deploy_on for d in deployments)
         try:
             start = parse_ts(last) - OVERLAP if last else first
-        except ValueError:
+        except (TypeError, ValueError):  # unreadable or blank: start from the deployment
             start = first
         start = max(start, first)
         if all(d.deploy_off is not None and d.deploy_off <= start for d in deployments):

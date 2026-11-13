@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+from datetime import timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -251,7 +252,7 @@ def import_cmd(
             raise typer.Exit(1)
 
 
-def _duration(value: str, option: str):
+def _duration(value: str, option: str) -> timedelta:
     try:
         duration = watch_loop.parse_duration(value)
     except ValueError as exc:
