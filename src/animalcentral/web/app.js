@@ -63,8 +63,11 @@ const LAYERS = [
   ["study-outline-download", "study", ["all", OUTLINED, DOWNLOAD]],
   ["study-outline-meta", "study", ["all", OUTLINED, ["!", DOWNLOAD]]],
   ["study-point", "study", geom("Point")],
-  ["density", "track", null], // density cells carry the same source / scientific_name / t_start / t_end as tracks
-  ["tracks", "track", null],
+  // Density cells carry the same source / scientific_name / t_start / t_end as tracks. Your own tags are never part
+  // of the heat: a team's few tracks don't overdraw and are what it cares about, so they are always drawn as lines.
+  ["density", "track", ["!=", ["get", "source"], "team"]],
+  ["tracks", "track", ["!=", ["get", "source"], "team"]],
+  ["team-tracks", "track", ["==", ["get", "source"], "team"]],
   ["detections", "track", null],
 ];
 
@@ -118,7 +121,7 @@ function updateExport() {
 }
 
 const STUDY_LAYERS = ["study-fill", "study-outline-download", "study-outline-meta", "study-point"];
-const FEATURE_LAYERS = ["detections", "tracks"]; // drawn above footprints, so they win clicks
+const FEATURE_LAYERS = ["detections", "team-tracks", "tracks"]; // drawn above footprints, so they win clicks
 const HIT = 5; // px of click tolerance either side; thin lines and dots are hard to hit exactly
 
 // Tracks and receivers under the click, plus every footprint there. Footprints are always returned, so a study
@@ -269,6 +272,11 @@ map.on("load", async () => {
     paint: { "line-color": COLOR,
              "line-width": ["interpolate", ["linear"], ["zoom"], 3, 0.4, 6, 0.7, 9, 1.2],
              "line-opacity": TRACK_OPACITY } });
+  // Your own tags: drawn at every zoom, wider and solid, on top of the public tracks.
+  map.addLayer({ id: "team-tracks", type: "line", source: "tracks", "source-layer": "tracks",
+    paint: { "line-color": COLOR,
+             "line-width": ["interpolate", ["linear"], ["zoom"], 3, 1.4, 9, 2.4],
+             "line-opacity": 0.9 } });
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
