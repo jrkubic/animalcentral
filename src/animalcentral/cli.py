@@ -196,10 +196,11 @@ def map_cmd(source: str = typer.Argument("all")) -> None:
 
 
 @app.command()
-def qc() -> None:
+def qc(source: str | None = typer.Option(None, "--source", help="Only this source's events (e.g. team). Keeps the "
+                                         "duplicate flags of the last full run.")) -> None:
     """Recompute QC flags and refresh the tile views."""
     with connect() as conn:
-        for flag, n in run_qc(conn).items():
+        for flag, n in (run_qc(conn, source=source) if source else run_qc(conn)).items():
             typer.echo(f"{flag}: {n}")
 
 

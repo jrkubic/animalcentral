@@ -51,7 +51,7 @@ def fakes(db, monkeypatch):
     fake = {name: FakeConnector() for name in cli.SOURCES}
     monkeypatch.setattr(cli, "CONNECTORS", fake)
     monkeypatch.setattr(cli, "map_source", lambda conn, name: (10, 1))
-    monkeypatch.setattr(cli, "run_qc", lambda conn: {"gap": 2, "speed": 1})
+    monkeypatch.setattr(cli, "run_qc", lambda conn, **kw: {"gap": 2, "speed": 1, **kw})
     return fake
 
 
@@ -151,6 +151,12 @@ def test_map_command_maps_then_runs_qc(db, fakes):
 def test_qc_command_prints_flag_counts():
     result = runner.invoke(cli.app, ["qc"])
     assert result.exit_code == 0 and "gap: 2" in result.output and "speed: 1" in result.output
+    assert "source" not in result.output
+
+
+def test_qc_command_can_be_scoped_to_one_source():
+    result = runner.invoke(cli.app, ["qc", "--source", "team"])
+    assert result.exit_code == 0 and "source: team" in result.output  # the fake echoes what it was called with
 
 
 def test_report_shows_counts_skips_and_mapping_errors(db, fakes):

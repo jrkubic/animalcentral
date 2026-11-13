@@ -11,6 +11,13 @@ Rules (v1, kept simple on purpose):
 
 run_qc computes the complete flag set in one statement and only writes rows whose flags differ from what
 is stored, so it is re-runnable and idempotent (no row churn on a second run).
+
+run_qc(source=...) recomputes one source only, so a team import never rescans the 18.7M public fixes. The
+low-class and speed rules are exact when scoped: they look at one deployment at a time, and a deployment belongs
+to one source. The duplicate rule is not run, because finding a source's duplicates means scanning every other
+source in the same species and time windows (most of the full run's cost), and its verdict can land on the other
+source's row. A scoped run therefore keeps the duplicate flags of the last full run and never touches other
+sources' rows; `animalcentral qc` (unscoped) brings duplicates up to date.
 """
 from __future__ import annotations
 
@@ -20,8 +27,8 @@ from animalcentral.config import DEFAULT_MAX_SPEED_MPS, DUP_DISTANCE_M, DUP_WIND
 
 APPLY = """
 with low as (
-  select uid from canonical.event
-  where sensor_type = 'argos' and coalesce(loc_quality, '') in ('B', 'Z')
+  select uid from canonical.event e
+  where sensor_type = 'argos' and coalesce(loc_quality, '') in ('B', 'Z'){scope}
 ),
 fixes as (
   select e.uid, e.scientific_name,
@@ -29,7 +36,7 @@ fixes as (
          extract(epoch from e.ts - lag(e.ts) over w) as dt
   from canonical.event e
   where e.sensor_type not in ('acoustic', 'deployment')
-    and not (e.sensor_type = 'argos' and coalesce(e.loc_quality, '') in ('B', 'Z'))
+    and not (e.sensor_type = 'argos' and coalesce(e.loc_quality, '') in ('B', 'Z')){scope}
   window w as (partition by e.deployment_uid order by e.ts, e.uid)
 ),
 fast as (
@@ -41,6 +48,30 @@ fast as (
                (select min(l.max_mps) from ops.speed_limit l
                 where lower(l.scientific_name) = lower(f.scientific_name)), %(default)s)))
 ),
+{dup}
+flagged as (
+  select uid, 1 as ord, 'low_argos_class' as flag, null::text as other from low
+  union all select uid, 2, 'speed', null from fast
+  union all select uid, 3, 'duplicate', other from dup
+),
+want as (
+  select uid, array_agg(flag order by ord) as flags, max(other) as other
+  from flagged group by uid
+),
+touch as (  -- rows that carry flags now, plus rows that should: nothing else is visited
+  select uid from canonical.event e where (cardinality(qc_flags) > 0 or dup_of is not null){scope}
+  union
+  select uid from want
+)
+update canonical.event e
+set qc_flags = coalesce(w.flags, '{{}}'), dup_of = w.other
+from touch t
+left join want w on w.uid = t.uid
+where e.uid = t.uid
+  and (e.qc_flags is distinct from coalesce(w.flags, '{{}}') or e.dup_of is distinct from w.other)
+"""
+# The cross-source duplicate rule, run by full (unscoped) runs only.
+DUPLICATE_RULE = """
 multi as (  -- only (species, sensor type) pairs seen in more than one source can have cross-source duplicates;
             -- gating on species alone sends dense acoustic clusters through the join whenever another source
             -- tracks that species by satellite (about 33 s to 258 s at 2M events)
@@ -59,44 +90,42 @@ dup as (
    and (b.uid < a.uid) is true  -- keeps the planner from turning this into a pkey range scan per row
    and ST_DWithin(a.geom::geography, b.geom::geography, %(dist)s)
   order by a.uid, b.uid
-),
-flagged as (
-  select uid, 1 as ord, 'low_argos_class' as flag, null::text as other from low
-  union all select uid, 2, 'speed', null from fast
-  union all select uid, 3, 'duplicate', other from dup
-),
-want as (
-  select uid, array_agg(flag order by ord) as flags, max(other) as other
-  from flagged group by uid
-),
-touch as (  -- rows that carry flags now, plus rows that should: nothing else is visited
-  select uid from canonical.event where cardinality(qc_flags) > 0 or dup_of is not null
-  union
-  select uid from want
-)
-update canonical.event e
-set qc_flags = coalesce(w.flags, '{}'), dup_of = w.other
-from touch t
-left join want w on w.uid = t.uid
-where e.uid = t.uid
-  and (e.qc_flags is distinct from coalesce(w.flags, '{}') or e.dup_of is distinct from w.other)
-"""
+),"""
+# Scoped runs keep each row's duplicate verdict from the last full run (see the module docstring).
+KEPT_DUPLICATES = """dup as (
+  select uid, dup_of as other from canonical.event e where 'duplicate' = any(qc_flags){scope}
+),"""
+SCOPE = " and e.source = %(source)s"
 
 COUNTS = """
 select count(*) filter (where 'low_argos_class' = any(qc_flags)) as low_argos_class,
        count(*) filter (where 'speed' = any(qc_flags)) as speed,
        count(*) filter (where 'duplicate' = any(qc_flags)) as duplicate
-from canonical.event
+from canonical.event e where true{scope}
 """
 
 
-def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEED_MPS) -> dict[str, int]:
-    """Recompute QC flags and refresh the tile views. Returns the total flagged events per rule."""
-    conn.execute(APPLY, {"default": default_max_speed, "window": f"{DUP_WINDOW_SECONDS} seconds",
-                         "dist": DUP_DISTANCE_M})
-    counts = dict(conn.execute(COUNTS).fetchone())
+def apply_sql(scoped: bool) -> str:
+    scope = SCOPE if scoped else ""
+    dup = (KEPT_DUPLICATES if scoped else DUPLICATE_RULE).format(scope=scope)
+    return APPLY.format(scope=scope, dup=dup)
+
+
+def refresh_tile_views(conn: psycopg.Connection) -> None:
     conn.execute("refresh materialized view concurrently tiles.tracks")
     conn.execute("refresh materialized view concurrently tiles.receiver_detections")
     conn.execute("refresh materialized view concurrently tiles.event_density")
+
+
+def run_qc(conn: psycopg.Connection, default_max_speed: float = DEFAULT_MAX_SPEED_MPS, source: str | None = None,
+           refresh_tiles: bool = True) -> dict[str, int]:
+    """Recompute QC flags (all sources, or only `source`) and refresh the tile views unless refresh_tiles=False.
+    Returns the flagged events per rule, for that source when scoped."""
+    params = {"default": default_max_speed, "window": f"{DUP_WINDOW_SECONDS} seconds", "dist": DUP_DISTANCE_M,
+              "source": source}
+    conn.execute(apply_sql(source is not None), params)
+    counts = dict(conn.execute(COUNTS.format(scope=SCOPE if source else ""), params).fetchone())
+    if refresh_tiles:
+        refresh_tile_views(conn)
     conn.commit()
     return counts
