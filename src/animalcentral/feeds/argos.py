@@ -82,7 +82,7 @@ class Client(FeedClient):
         for key, field, value, deployments in self.targets():
             if not deployments:
                 continue
-            start = self.window_start(cursor.get(key), deployments)
+            start = self.window_start(cursor.get(key), deployments, now)
             earliest = now - timedelta(days=MAX_DAYS)
             if start is None or all(d.deploy_off is not None and d.deploy_off <= earliest for d in deployments):
                 continue  # ended, or ended before the oldest day ArgosWS still holds

@@ -65,7 +65,7 @@ class Client(FeedClient):
         token, inputs, found = None, [], {}
         devices = 0
         for tag in self.tags():
-            start = self.window_start(cursor.get(tag), [d for d in self.deployments() if d.tag == tag])
+            start = self.window_start(cursor.get(tag), [d for d in self.deployments() if d.tag == tag], now)
             if start is None:
                 continue  # every deployment of this device has ended
             token = token or self._login()

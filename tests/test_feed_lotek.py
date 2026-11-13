@@ -130,3 +130,9 @@ def test_a_response_that_is_not_a_list_fails(httpx_mock):
     httpx_mock.add_response(json={"Message": "An error has occurred."})
     with pytest.raises(FeedError, match="did not return a list"):
         client().pull(None, NOW)
+
+
+def test_a_deployment_that_has_not_started_is_not_asked_for(httpx_mock):
+    future = ("45009", "lotek", datetime(2027, 3, 1, tzinfo=UTC), None)
+    pull = client(future).pull(None, NOW)
+    assert pull.inputs == [] and httpx_mock.get_requests() == []  # never a window that ends before it starts

@@ -116,15 +116,18 @@ class FeedClient:
     def tags(self) -> list[str]:
         return sorted({d.tag for d in self.deployments()})
 
-    def window_start(self, last: str | None, deployments: list[Deployment]) -> datetime | None:
-        """Where a time window starts: a day before the last fix pulled, else the first deploy_on. None when every
-        deployment ended before that, so there is nothing to ask for."""
+    def window_start(self, last: str | None, deployments: list[Deployment], now: datetime) -> datetime | None:
+        """Where a time window starts: a day before the last fix pulled, else the first deploy_on. None when there
+        is nothing to ask for: every deployment ended before that, or none has started yet (a window must not end
+        before it starts)."""
         first = min(d.deploy_on for d in deployments)
         try:
             start = parse_ts(last) - OVERLAP if last else first
         except (TypeError, ValueError):  # unreadable or blank: start from the deployment
             start = first
         start = max(start, first)
+        if start >= now:
+            return None
         if all(d.deploy_off is not None and d.deploy_off <= start for d in deployments):
             return None
         return start

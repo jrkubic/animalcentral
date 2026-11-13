@@ -62,7 +62,7 @@ class Client(FeedClient):
         deployments = self.deployments()
         if not deployments:
             return Pull(note="no Kinéis deployments in the team file")
-        start = self.window_start(cursor.get(CURSOR), deployments)
+        start = self.window_start(cursor.get(CURSOR), deployments, now)
         if start is None:
             return Pull(note="every Kinéis deployment has ended")
         token = self._token()
