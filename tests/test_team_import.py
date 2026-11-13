@@ -1,0 +1,195 @@
+import shutil
+import zipfile
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from animalcentral import cli, team_import
+from animalcentral.vendors import detect
+
+FIXTURES = Path(__file__).parent / "fixtures" / "vendors"
+runner = CliRunner()
+TEAM = """
+[study]
+id = "fixture-team"
+title = "Fixture team"
+contact = "Lead <lead@example.org>"
+license = "CC-BY-4.0"
+
+[[deployment]]
+tag = "111111"
+vendor = "wildlife_computers"
+animal = "T1"
+species = "Caretta caretta"
+deploy_on = 2016-07-01T00:00:00Z
+deploy_off = 2016-08-01T00:00:00Z
+
+[[deployment]]
+tag = "LH2024_B"                 # a DeployID: matches the rows whose Ptt is 222222
+vendor = "wildlife_computers"
+animal = "T2"
+species = "Caretta caretta"
+deploy_on = 2024-08-01T00:00:00Z
+
+[[deployment]]
+tag = "45001"
+vendor = "lotek"
+animal = "O1"
+species = "Pandion haliaetus"
+deploy_on = 2024-09-01T00:00:00Z
+
+[[deployment]]
+tag = "171001"
+vendor = "argos"
+animal = "S1"
+species = "Carcharhinus plumbeus"
+deploy_on = 2024-06-01T00:00:00Z
+
+[[deployment]]
+tag = "286541"
+vendor = "kineis"
+animal = "G1"
+species = "Halichoerus grypus"
+deploy_on = 2025-08-01T00:00:00Z
+"""
+FILES = ["wc-2016-Locations.csv", "wc-2024-1-Locations.csv", "lotek-webservice.csv", "argos-getcsv.csv",
+         "kineis-bulk.json"]
+# fixes per file, and the two with no deployment: DeployID LH2024_C (WC 2024) and deviceUid 70499 (Kinéis)
+FIXES = {"wc-2016-Locations.csv": 4, "wc-2024-1-Locations.csv": 5, "lotek-webservice.csv": 3, "argos-getcsv.csv": 3,
+         "kineis-bulk.json": 4}
+
+
+@pytest.mark.parametrize("name, vendor", [
+    ("wc-2016-Locations.csv", "wildlife_computers"), ("wc-2024-1-Locations.csv", "wildlife_computers"),
+    ("lotek-webservice.csv", "lotek"), ("lotek-gmt-lmt.csv", "lotek"), ("lotek-lifecycle.csv", "lotek"),
+    ("argos-getcsv.csv", "argos"), ("argos-diag.txt", "argos"), ("kineis-bulk.json", "kineis"),
+])
+def test_detects_each_vendor_from_headers(name, vendor):
+    assert detect(name, team_import.decode((FIXTURES / name).read_bytes())) == vendor
+
+
+@pytest.mark.parametrize("name, text", [
+    ("x-Argos.csv", "DeployID,Ptt,Instr,RecordType,MsgCount\n"), ("notes.txt", "hello\n"),
+    ("data.json", '{"features": []}'), ("broken.json", "{"),
+])
+def test_other_files_are_not_detected(name, text):
+    assert detect(name, text) is None
+
+
+def test_folders_and_zips_keep_the_latest_wc_solver_run(tmp_path):
+    folder = tmp_path / "in"
+    folder.mkdir()
+    shutil.copy(FIXTURES / "lotek-webservice.csv", folder / "lotek.csv")
+    (folder / "README.md").write_text("not data")
+    with zipfile.ZipFile(folder / "164825.zip", "w") as z:
+        for member in ("164825-Locations.csv", "PV16-164825-1-Locations.csv", "PV16-164825-2-Locations.csv",
+                       "164825-Argos.csv", "164825-Behavior.csv"):
+            z.writestr(member, "x")
+    names = [(Path(n).name, explicit) for n, _, explicit in team_import.read_inputs([folder])]
+    # un-numbered Locations (newest Argos rows) plus the highest solver run (FastGPS); run 1 is dropped
+    assert names == [("164825.zip!164825-Argos.csv", False), ("164825.zip!164825-Behavior.csv", False),
+                     ("164825.zip!164825-Locations.csv", False), ("164825.zip!PV16-164825-2-Locations.csv", False),
+                     ("lotek.csv", False)]
+    assert [explicit for _, _, explicit in team_import.read_inputs([folder / "lotek.csv"])] == [True]
+
+
+class _NoClose:
+    def __init__(self, conn):
+        self.conn = conn
+
+    def __enter__(self):
+        return self.conn
+
+    def __exit__(self, *exc):
+        return False
+
+
+@pytest.fixture
+def run(db, monkeypatch, tmp_path):
+    monkeypatch.setattr(cli, "connect", lambda: _NoClose(db))
+    team_file = tmp_path / "team.toml"
+    team_file.write_text(TEAM, encoding="utf-8")
+
+    def invoke(*args, team=None):
+        if team is not None:
+            team_file.write_text(team, encoding="utf-8")
+        return runner.invoke(cli.app, ["import", str(team_file), *map(str, args)])
+    return invoke
+
+
+def count(db, sql):
+    return db.execute(f"select count(*) as n from {sql}").fetchone()["n"]
+
+
+@pytest.mark.db
+def test_import_stores_maps_and_qcs_the_team_files(db, run):
+    result = run(*(FIXTURES / f for f in FILES))
+    assert result.exit_code == 0, result.output
+    for name, n in FIXES.items():
+        assert any(name in line and f"fixes={n}" in line for line in result.output.splitlines()), name
+    assert "unresolved=1" in result.output and "2 fixes have no deployment" in result.output
+    assert count(db, "raw.record where source = 'team' and kind = 'fix'") == sum(FIXES.values())
+    assert count(db, "canonical.event where source = 'team'") == sum(FIXES.values()) - 2
+    errors = [r["error"] for r in db.execute("select error from raw.mapping_error where source = 'team'")]
+    assert sorted(e.split(" has no")[0] for e in errors) == ["ValueError: tag 70499", "ValueError: tag LH2024_C"]
+    s = db.execute("select access, taxa, footprint is not null as fp from canonical.study").fetchone()
+    assert s == {"access": "private", "fp": True,
+                 "taxa": ["Carcharhinus plumbeus", "Caretta caretta", "Halichoerus grypus", "Pandion haliaetus"]}
+    steps = [(r["source"], r["step"], r["status"]) for r in db.execute("select * from ops.ingest_run order by id")]
+    assert steps == [("team", "import", "ok"), ("team", "map", "ok"), ("team", "qc", "ok")]
+    # scoped QC ran (B and Z classes are flagged) and the tile views were refreshed
+    assert count(db, "canonical.event where 'low_argos_class' = any(qc_flags)") > 0
+    assert count(db, "tiles.event_density where source = 'team'") > 0
+
+
+@pytest.mark.db
+def test_reimporting_the_same_files_changes_nothing(db, run):
+    run(*(FIXTURES / f for f in FILES))
+    before = db.execute("select source_key, xmin::text as x, fetched_at from raw.record order by 1").fetchall()
+    events = db.execute("select uid, xmin::text as x from canonical.event order by 1").fetchall()
+    result = run(*(FIXTURES / f for f in FILES))
+    assert result.exit_code == 0 and "new=0" in result.output and "new=1" not in result.output
+    assert db.execute("select source_key, xmin::text as x, fetched_at from raw.record order by 1").fetchall() == before
+    assert db.execute("select uid, xmin::text as x from canonical.event order by 1").fetchall() == events
+
+
+@pytest.mark.db
+def test_editing_the_team_file_re_resolves_stored_fixes(db, run):
+    run(*(FIXTURES / f for f in FILES))
+    widened = TEAM + """
+[[deployment]]
+tag = "70499"
+vendor = "kineis"
+animal = "G2"
+species = "Halichoerus grypus"
+deploy_on = 2025-08-01T00:00:00Z
+"""
+    result = run(team=widened.replace('tag = "171001"', 'tag = "999999"'))  # no files: the stored fixes re-resolve
+    assert result.exit_code == 0, result.output
+    errors = {r["error"].split(" has no")[0] for r in db.execute("select error from raw.mapping_error")}
+    assert errors == {"ValueError: tag 171001", "ValueError: tag LH2024_C"}
+    assert count(db, "canonical.event where deployment_uid like 'team:fixture-team:dep:G2:%'") == 1
+    # the shark's old deployment is gone with its events, not left behind on the map
+    assert count(db, "canonical.deployment where uid like '%:S1:171001:%'") == 0
+    assert count(db, "canonical.event where scientific_name = 'Carcharhinus plumbeus'") == 0
+
+
+@pytest.mark.db
+def test_vendor_option_and_unrecognised_files(db, run, tmp_path):
+    odd = tmp_path / "positions.dat"
+    odd.write_bytes((FIXTURES / "argos-diag.txt").read_bytes())
+    unknown = tmp_path / "notes.csv"
+    unknown.write_text("a,b\n1,2\n")
+    result = run(unknown)
+    assert result.exit_code == 1 and "not a recognised vendor file" in result.output
+    assert run(odd, "--vendor", "argos").exit_code == 0
+    assert count(db, "raw.record where kind = 'fix'") == 3
+    assert run(odd, "--vendor", "telonics").exit_code != 0
+
+
+@pytest.mark.db
+def test_a_bad_team_file_stops_before_touching_the_database(db, run):
+    result = run(team=TEAM.replace('vendor = "lotek"', 'vendor = "telonics"'))
+    assert result.exit_code == 2 and "unknown vendor 'telonics'" in result.output
+    assert count(db, "ops.ingest_run") == 0

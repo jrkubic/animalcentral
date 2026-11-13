@@ -36,9 +36,11 @@ Sources:
 - `<id>-N-Locations.csv` is the output of GPS solver run N and "consolidates Argos and Fastloc GPS locations". The
   un-numbered `<id>-Locations.csv` holds Argos and User/Mote rows only. VERIFIED ([WC-PDF] pp.23-24, [WC-LOC] p.18).
 - A portal archive can hold several copies of Locations and FastGPS with different contents ([CIOFFI]).
-- **Our choice:** in a zip or folder, for each `<id>` the importer reads only the highest-numbered
-  `<id>-N-Locations.csv`, or `<id>-Locations.csv` when there is no numbered one. A file named on the command line is
-  always read.
+- **Our choice:** in a zip or folder, for each `<id>` (grouped by its last `-` part, since files are named by Ptt or
+  by DeployID-Ptt) the importer reads the un-numbered `<id>-Locations.csv` (it may hold Argos rows newer than the last
+  solver run) and the highest-numbered `<id>-N-Locations.csv` (Argos plus solved FastGPS), and skips lower-numbered
+  runs. Argos rows present in both have the same key and are stored once. A file named on the command line is always
+  read.
 
 ### `*-Locations.csv` (what we parse)
 

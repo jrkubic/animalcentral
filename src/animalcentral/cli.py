@@ -1,7 +1,8 @@
-"""Command line: init-db, ingest, map, qc, report, serve."""
+"""Command line: init-db, ingest, import, map, qc, report, serve."""
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Callable
 
 import typer
@@ -13,6 +14,8 @@ from animalcentral.http import Http
 from animalcentral.mapping import map_source
 from animalcentral.ops import Skips, finish_run, recent_runs, start_run
 from animalcentral.qc import run_qc
+from animalcentral.team import VENDORS, TeamError, load_team
+from animalcentral.team_import import FileResult, import_team
 
 app = typer.Typer(help="animalcentral: one catalog and map for animal tracking data.", no_args_is_help=True)
 SOURCES = ("atn", "obis_otn", "movebank")
@@ -182,6 +185,58 @@ def ingest(
         typer.echo("\nIngest report")
         _print_report(conn, run_ids)
         _exit_if_failed(conn, run_ids)
+
+
+def _import_summary(results: list[FileResult], team_file: Path) -> None:
+    for r in results:
+        if not r.ignored:
+            typer.echo(r.line())
+    ignored = [Path(r.name.split("!")[-1]).name for r in results if r.ignored]
+    if ignored:
+        typer.echo(f"  not vendor location files, left out: {_listed(ignored)}")
+    unresolved = sum(r.unresolved for r in results)
+    if unresolved:
+        typer.echo(f"{unresolved} fixes have no deployment in {team_file}. They are stored and listed as mapping "
+                   "errors (animalcentral report); add or widen a [[deployment]] and run import again.")
+
+
+@app.command("import")
+def import_cmd(
+    team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML)."),
+    paths: list[Path] = typer.Argument(None, help="Vendor files, folders or zips. None: re-read the team file only."),
+    vendor: str | None = typer.Option(None, "--vendor", help=f"Read every file as this vendor's format when the "
+                                      f"headers are ambiguous: {' | '.join(VENDORS)}."),
+    then_map: bool = typer.Option(True, "--map/--no-map", help="Map the team source and run its QC afterwards."),
+) -> None:
+    """Import a team's own tags: its study, deployments and vendor files (Wildlife Computers, Lotek, Argos, Kinéis)."""
+    if vendor is not None and vendor not in VENDORS:
+        raise typer.BadParameter(f"vendor must be one of {', '.join(VENDORS)}", param_hint="--vendor")
+    try:
+        team = load_team(team_file)
+    except TeamError as exc:
+        typer.secho(f"{team_file}: {exc}", fg="red", err=True)
+        raise typer.Exit(2)
+    results: list[FileResult] = []
+
+    def do_import(run_id: int, skips: Skips) -> tuple[int, int]:
+        results.extend(import_team(conn, team, paths or [], run_id, vendor=vendor))
+        _import_summary(results, team_file)
+        for r in results:
+            if r.error and not r.ignored:
+                skips.add("file", f"{r.name}: {r.error}")
+        return sum(r.fixes for r in results), 0
+
+    run_ids: list[int] = []
+    with connect() as conn:
+        if _step(conn, "team", "import", do_import, run_ids) and then_map:
+            _step(conn, "team", "map", lambda run_id, skips: map_source(conn, "team"), run_ids)
+            # scoped to the team's events: the public fixes are not rescanned (see qc.py)
+            _step(conn, "team", "qc", lambda run_id, skips: (sum(run_qc(conn, source="team").values()), 0), run_ids)
+        typer.echo("\nImport report")
+        _print_report(conn, run_ids)
+        _exit_if_failed(conn, run_ids)
+        if any(r.error and not r.ignored for r in results):
+            raise typer.Exit(1)
 
 
 @app.command("map")
