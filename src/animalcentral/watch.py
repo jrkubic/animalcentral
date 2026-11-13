@@ -278,6 +278,20 @@ def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _cycle(connect: Callable[[], ContextManager[psycopg.Connection]], team: Team, feeds: list[Feed],
+           started: datetime, tiles_every: timedelta, echo: Callable[[str], Any]) -> bool:
+    """One cycle on a fresh connection. A database that is down or restarting is reported in one line and the
+    cycle counts as failed; the next cycle connects again, so `watch --every` rides out a restart."""
+    try:
+        with connect() as conn:
+            return run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
+    except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+        message = f"database unavailable ({type(exc).__name__}: {str(exc).strip()}); trying again next cycle"
+        log.error("%s", message)
+        echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {message}")
+        return True
+
+
 def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: Path, *, every: timedelta,
           once: bool, tiles_every: timedelta, replay: Path | None = None, stop: threading.Event | None = None,
           clock: Callable[[], datetime] = utcnow, sleep: Callable[[float], None] = time.sleep,
@@ -297,8 +311,7 @@ def watch(connect: Callable[[], ContextManager[psycopg.Connection]], team_file: 
                 echo(f"cycle {started:%Y-%m-%d %H:%M} UTC: {team_file}: {exc}")
                 failed = True
             else:
-                with connect() as conn:
-                    failed = run_cycle(conn, team, feeds, now=started, tiles_every=tiles_every, echo=echo).failed
+                failed = _cycle(connect, team, feeds, started, tiles_every, echo)
             if once or stop.is_set():  # Ctrl-C stops between cycles, and the exit status still tells of a failure
                 return failed
             wake = started + every

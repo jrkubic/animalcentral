@@ -391,3 +391,37 @@ def test_stopping_after_a_failed_cycle_still_reports_the_failure(tmp_path, monke
     assert watch.watch(lambda: _NoClose(None), tmp_path / "team.toml", every=HOUR, once=False, tiles_every=HOUR,
                        stop=stop, clock=lambda: T0, echo=lambda s: None) is True
 
+
+def test_a_database_restart_is_logged_and_the_next_cycle_reconnects(tmp_path, monkeypatch):
+    import psycopg
+    (tmp_path / "team.toml").write_text(TEAM, encoding="utf-8")
+    stop, lines, attempts = threading.Event(), [], []
+
+    def connect():
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise psycopg.OperationalError("connection refused: the server is starting up")
+        return _NoClose(None)
+
+    def ok_cycle(*a, **kw):
+        stop.set()
+        return watch.Cycle(kw["now"])
+    monkeypatch.setattr(watch, "run_cycle", ok_cycle)
+    clock = iter([T0, T0 + HOUR, T0 + HOUR])
+    failed = watch.watch(connect, tmp_path / "team.toml", every=HOUR, once=False, tiles_every=HOUR, stop=stop,
+                         clock=lambda: next(clock), sleep=lambda s: None, echo=lines.append)
+    assert len(attempts) == 2 and failed is False
+    assert lines[0] == ("cycle 2026-11-13 12:00 UTC: database unavailable (OperationalError: connection refused: "
+                        "the server is starting up); trying again next cycle")
+
+
+@pytest.mark.db
+def test_once_with_the_database_down_exits_1_without_a_traceback(run, tmp_path, monkeypatch):
+    import psycopg
+
+    def down():
+        raise psycopg.OperationalError("connection refused")
+    monkeypatch.setattr(cli, "connect", down)
+    result = run(DEMO / "team.toml", "--replay", DEMO, "--once")
+    assert result.exit_code == 1 and "database unavailable" in result.output
+    assert result.exception is None or isinstance(result.exception, SystemExit)
