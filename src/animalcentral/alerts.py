@@ -345,3 +345,98 @@ def pending(conn: psycopg.Connection, team: Team) -> list[dict[str, Any]]:
             out.append((r["closed_at"], r["id"], 1, r, "closed"))
     out.sort(key=lambda x: x[:3])
     return [_transition(r, event, team) for *_, r, event in out]
+
+
+# --- notifiers -----------------------------------------------------------------------------------------------------
+
+class Notifier(Protocol):
+    """Receives transitions (the dicts built by _transition). send() raises on failure; the transition then stays
+    pending and is sent again on the next notify(). ThingsBoard alarms plug in here."""
+
+    def send(self, transition: dict[str, Any]) -> None: ...
+
+
+class LogNotifier:
+    """One line per transition, on `echo` (the console in `watch` and `alerts --notify`)."""
+
+    def __init__(self, echo: Callable[[str], Any] = print):
+        self.echo = echo
+
+    def send(self, transition: dict[str, Any]) -> None:
+        t = transition
+        self.echo(f"alert {t['transition']} [{t['severity']}] {t['message']} {t['url']}")
+
+
+class WebhookNotifier:
+    """POSTs each transition as JSON to the team's webhook_url. Retries come from the shared Http client, so a
+    receiver can see a transition twice (a POST that timed out after it arrived): `id` in the payload tells repeats
+    apart. Errors name the host only: the path of a webhook URL is often its secret."""
+
+    def __init__(self, url: str, http: Http | None = None):
+        self.url = url
+        self.http = http or Http(retries=2, timeout=15)  # at most 3 tries, ~3 s of backoff, per transition
+        parts = urlsplit(url)
+        self.shown = f"{parts.scheme}://{parts.netloc}/…"
+
+    def send(self, transition: dict[str, Any]) -> None:
+        try:
+            self.http.post(self.url, json=transition)
+        except HttpError as exc:
+            why = f"HTTP {exc.status}" if exc.status else "no answer (connection failed or timed out)"
+            raise AlertError(f"webhook {self.shown}: {why}") from None
+
+    def close(self) -> None:
+        self.http.close()
+
+
+def notifiers(team: Team, env: dict[str, str] | None = None, echo: Callable[[str], Any] = print) -> list[Notifier]:
+    """The log, plus the webhook when the team file has one ([notify] webhook_url, or webhook_url_env naming an
+    environment variable that holds it)."""
+    env = os.environ if env is None else env
+    found: list[Notifier] = [LogNotifier(echo)]
+    url = team.notify.get("webhook_url")
+    if name := team.notify.get("webhook_url_env"):
+        url = env.get(name)
+        if not url:
+            raise AlertError(f"[notify] webhook_url_env: set {name} in the environment (the webhook URL)")
+    if url:
+        found.append(WebhookNotifier(url))
+    return found
+
+
+def notify(conn: psycopg.Connection, team: Team, to: list[Notifier]) -> tuple[int, str | None]:
+    """Send every pending transition to every notifier, oldest first, marking each as sent (and committing) once all
+    notifiers took it. The first failure ends the pass: what is left, including that transition, stays pending for
+    the next one, so a receiver that is down costs one timeout per cycle and still gets everything in order.
+    Returns (transitions sent, the failure or None)."""
+    sent = 0
+    for t in pending(conn, team):
+        try:
+            for n in to:
+                n.send(t)
+        except Exception as exc:  # any notifier, any failure: the transition must not be lost
+            log.warning("alert %s not sent: %s", t["id"], exc)
+            return sent, str(exc)
+        column = "notified_open_at" if t["transition"] == "opened" else "notified_close_at"
+        conn.execute(f"update ops.alert set {column} = now() where id = %s", (t["alert_id"],))
+        conn.commit()
+        sent += 1
+    return sent, None
+
+
+def run_live(conn: psycopg.Connection, team: Team, now: datetime | None = None, env: dict[str, str] | None = None,
+             echo: Callable[[str], Any] = print) -> int:
+    """A live run (watch's alerts step, `alerts --notify`): evaluate, then send what is pending. Returns the number
+    of transitions; raises AlertError if any could not be sent (they are sent on the next live run)."""
+    found = evaluate(conn, team, now, live=True)
+    to = notifiers(team, env, echo)
+    try:
+        waiting = len(pending(conn, team))
+        sent, error = notify(conn, team, to)
+    finally:
+        for n in to:
+            if close := getattr(n, "close", None):  # notifiers that hold a connection (webhook, ThingsBoard)
+                close()
+    if error:
+        raise AlertError(f"{sent} of {waiting} transitions sent; the rest are sent next time: {error}")
+    return len(found)

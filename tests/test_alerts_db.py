@@ -218,3 +218,108 @@ def test_rebuild_recomputes_from_scratch_without_notifying(db, make_team):
     assert [t["transition"] for t in transitions] == ["opened", "closed", "opened"]
     assert [(hours(r["opened_at"]), hours(r["closed_at"])) for r in stored(db)] == [(48, 100), (148, None)]
     assert not alerts.pending(db, team)
+
+
+# --- notifiers -----------------------------------------------------------------------------------------------------
+
+HOOK = "https://hooks.example.org/services/T0/B0/s3cr3t-token"
+
+
+def live_episode(db, make_team, extra=""):
+    """A team whose silence rule has one live (unsent) opening: LH-01 last seen at hour 10."""
+    team = make_team(QUIET, extra=extra)
+    seed(db, team, "LH-01", (0, -75.5, 35.5), (10, -75.6, 35.6))
+    alerts.evaluate(db, team, T0 + 20 * H, live=True)  # the rule's first evaluation: silent
+    return team, alerts.evaluate(db, team, T0 + 100 * H, live=True)
+
+
+def webhook(**kw):
+    from animalcentral.http import Http
+    return alerts.WebhookNotifier(HOOK, Http(sleep=lambda s: None, retries=1, **kw))
+
+
+@pytest.mark.db
+def test_the_webhook_posts_each_transition_as_json(db, make_team, httpx_mock):
+    import json
+    team, (opened,) = live_episode(db, make_team, extra='\n[notify]\nmap_url = "http://maps.example.org/ac/"\n')
+    httpx_mock.add_response(url=HOOK, method="POST")
+    assert alerts.notify(db, team, [webhook()]) == (1, None)
+    body = json.loads(httpx_mock.get_request().content)
+    alert_id = stored(db)[0]["id"]
+    assert body == opened == {
+        "id": f"{alert_id}:opened", "transition": "opened", "alert_id": alert_id, "kind": "silence", "rule": "quiet",
+        "rule_name": "quiet", "severity": "warning", "study": "alert-team", "animal": "LH-01",
+        "species": "Caretta caretta", "tag": "1", "vendor": "wildlife_computers", "deployment": dep_uid(team, "LH-01"),
+        "opened_at": "2024-08-03T10:00:00Z", "closed_at": None, "close_reason": None,
+        "position": {"lon": -75.6, "lat": 35.6, "ts": "2024-08-01T10:00:00Z", "event_uid": "team:LH-01:10"},
+        "message": "LH-01: no fix for more than 48 h (last fix 2024-08-01 10:00 UTC)",
+        "details": {"hours": 48, "last_fix": "2024-08-01T10:00:00Z"},
+        "url": f"http://maps.example.org/ac/#alert={alert_id}"}
+    # sent: nothing goes again (pytest-httpx fails the test on an unexpected request)
+    assert alerts.pending(db, team) == [] and alerts.notify(db, team, [webhook()]) == (0, None)
+
+
+@pytest.mark.db
+def test_a_failed_webhook_leaves_the_transition_for_the_next_cycle(db, make_team, httpx_mock):
+    team, _ = live_episode(db, make_team)
+    seed(db, team, "LH-01", (120, -75.6, 35.6))
+    assert [t["transition"] for t in alerts.evaluate(db, team, T0 + 130 * H, live=True)] == ["closed"]
+    for _ in range(2):  # the try and its one retry
+        httpx_mock.add_response(url=HOOK, method="POST", status_code=503)
+    sent, error = alerts.notify(db, team, [webhook()])
+    assert sent == 0 and error == "webhook https://hooks.example.org/…: HTTP 503"
+    assert "s3cr3t" not in error  # a webhook URL's path is often its secret
+    # the closing waits behind the opening; both are sent, in order, once the receiver is back
+    assert [t["transition"] for t in alerts.pending(db, team)] == ["opened", "closed"]
+    httpx_mock.add_response(url=HOOK, method="POST")
+    httpx_mock.add_response(url=HOOK, method="POST")
+    assert alerts.notify(db, team, [webhook()]) == (2, None)
+    import json
+    assert [json.loads(r.content)["transition"] for r in httpx_mock.get_requests()[2:]] == ["opened", "closed"]
+    assert alerts.pending(db, team) == []
+
+
+@pytest.mark.db
+def test_a_webhook_that_cannot_be_reached_is_a_failure_too(db, make_team, httpx_mock):
+    import httpx
+    team, _ = live_episode(db, make_team)
+    httpx_mock.add_exception(httpx.ConnectError("refused"), url=HOOK)
+    httpx_mock.add_exception(httpx.ConnectError("refused"), url=HOOK)
+    sent, error = alerts.notify(db, team, [webhook()])
+    assert sent == 0 and error.startswith("webhook https://hooks.example.org/…: no answer") and "s3cr3t" not in error
+    assert len(alerts.pending(db, team)) == 1
+
+
+@pytest.mark.db
+def test_the_log_notifier_prints_one_line_per_transition(db, make_team):
+    team, _ = live_episode(db, make_team)
+    lines = []
+    assert alerts.notify(db, team, [alerts.LogNotifier(lines.append)]) == (1, None)
+    alert_id = stored(db)[0]["id"]
+    assert lines == [f"alert opened [warning] LH-01: no fix for more than 48 h (last fix 2024-08-01 10:00 UTC) "
+                     f"http://localhost:8000/#alert={alert_id}"]
+
+
+@pytest.mark.db
+def test_notifiers_come_from_the_team_file(db, make_team, monkeypatch):
+    team = make_team(extra=f'\n[notify]\nwebhook_url = "{HOOK}"\n')
+    log, hook = alerts.notifiers(team)
+    assert isinstance(log, alerts.LogNotifier) and isinstance(hook, alerts.WebhookNotifier) and hook.url == HOOK
+    hook.close()
+    assert [type(n) for n in alerts.notifiers(make_team())] == [alerts.LogNotifier]
+    env_team = make_team(extra='\n[notify]\nwebhook_url_env = "AC_HOOK"\n')
+    assert alerts.notifiers(env_team, env={"AC_HOOK": HOOK})[1].url == HOOK
+    with pytest.raises(alerts.AlertError, match="set AC_HOOK in the environment"):
+        alerts.notifiers(env_team, env={})
+
+
+@pytest.mark.db
+def test_a_live_run_evaluates_then_notifies_and_fails_when_sending_does(db, make_team, httpx_mock):
+    team, _ = live_episode(db, make_team, extra=f'\n[notify]\nwebhook_url = "{HOOK}"\n')
+    seed(db, team, "LH-01", (120, -75.6, 35.6))
+    httpx_mock.add_response(url=HOOK, method="POST")
+    httpx_mock.add_response(url=HOOK, method="POST", status_code=400)
+    lines = []
+    with pytest.raises(alerts.AlertError, match=r"1 of 2 transitions sent; the rest are sent next time: webhook "):
+        alerts.run_live(db, team, T0 + 130 * H, echo=lines.append)
+    assert len(lines) == 2 and [t["transition"] for t in alerts.pending(db, team)] == ["closed"]
