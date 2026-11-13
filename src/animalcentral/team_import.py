@@ -7,6 +7,7 @@ without importing the files again.
 """
 from __future__ import annotations
 
+import csv
 import hashlib
 import re
 import zipfile
@@ -181,7 +182,7 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         return result
     try:
         parsed = parse(result.vendor, text, date_order)
-    except ValueError as exc:
+    except (ValueError, csv.Error) as exc:  # csv.Error: an unclosed quote or a huge field
         # With --vendor, a zip's or folder's other files (WC Argos.csv, Behavior.csv...) are expected not to parse.
         result.ignored = not explicit and vendor is not None
         result.error = f"{result.vendor}: {exc}"

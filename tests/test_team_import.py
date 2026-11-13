@@ -341,3 +341,13 @@ def test_removing_deploy_off_clears_it(db, run):
     assert db.execute(f"select deploy_off from {dep}").fetchone()["deploy_off"] is not None
     assert run(team=TEAM.replace("deploy_off = 2016-08-01T00:00:00Z\n", "")).exit_code == 0
     assert db.execute(f"select deploy_off from {dep}").fetchone()["deploy_off"] is None
+
+
+@pytest.mark.db
+def test_a_file_the_csv_reader_rejects_fails_alone(db, run, tmp_path):
+    header = (FIXTURES / "wc-2024-1-Locations.csv").read_text(encoding="utf-8").splitlines()[0]
+    broken = tmp_path / "a-Locations.csv"
+    broken.write_text(f'{header}\nX,1,SPOT,"{"x" * 200_000}"\n')  # a field over the csv module's limit
+    result = run(broken, FIXTURES / "lotek-webservice.csv")
+    assert result.exit_code == 1 and "field larger than field limit" in result.output
+    assert count(db, "raw.record where kind = 'fix'") == 3  # the other file was imported
