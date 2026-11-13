@@ -72,6 +72,8 @@ def parse(text: str) -> Parsed:
                               "doppler_loc_id": _str(m.get("dopplerLocId")), "doppler_revision": rank[0],
                               "nb_messages": int(num(m.get("dopplerNbMsg")) or 0) or None,
                               "satellite": (m.get("kineisMetadata") or {}).get("sat")}}
+            if m.get("dopplerLocId") is not None:  # one location, whatever revision: the import keys on it
+                fix["ident"] = f"doppler:{m['dopplerLocId']}"
             key = (tag, loc_id)
             if key in doppler:
                 same = rank[0] == doppler[key][0][0]  # the same revision, sent again with another message

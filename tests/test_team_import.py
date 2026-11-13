@@ -1,3 +1,5 @@
+import json
+import re
 import shutil
 import zipfile
 from pathlib import Path
@@ -290,3 +292,43 @@ def test_reimporting_a_file_from_another_path_changes_nothing(db, run, tmp_path)
     # the record keeps the file that first brought it
     assert db.execute("select source_key, xmin::text as x, payload->>'file' as f from raw.record order by 1"
                       ).fetchall() == before
+
+
+def doppler_fixes(db):
+    return [r["payload"]["row"] for r in db.execute(
+        "select payload from raw.record where kind = 'fix' and payload #>> '{row,fix_type}' = 'Doppler' "
+        "and payload #>> '{row,tag}' = '286541'")]
+
+
+@pytest.mark.db
+def test_a_later_doppler_revision_replaces_the_earlier_one(db, run, tmp_path):
+    messages = json.loads((FIXTURES / "kineis-bulk.json").read_text(encoding="utf-8"))["contents"]
+    rev1, rev2 = tmp_path / "rev1.json", tmp_path / "rev2.json"
+    rev1.write_text(json.dumps({"contents": [messages[0]]}))  # location 501, revision 1
+    rev2.write_text(json.dumps({"contents": [messages[1]]}))  # location 501, revision 2, moved
+    run(rev1)
+    run(rev2)
+    (fix,) = doppler_fixes(db)
+    assert fix["extras"]["doppler_revision"] == 2 and fix["lat"] == 41.51
+    run(rev1)  # the older revision arriving again does not win
+    (fix,) = doppler_fixes(db)
+    assert fix["extras"]["doppler_revision"] == 2
+    assert count(db, "canonical.event where sensor_type = 'argos'") == 1
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("name, old, new", [
+    ("wc-2024-1-Locations.csv", "36.1012,-75.3301", "36.1050,-75.3330"),  # a FastGPS re-solve
+    ("argos-getcsv.csv", '"36.91234";"-75.61234"', '"36.92000";"-75.60000"'),  # Argos reprocessing
+])
+def test_a_repositioned_fix_updates_in_place(db, run, tmp_path, name, old, new):
+    text = (FIXTURES / name).read_text(encoding="utf-8")
+    assert old in text
+    revised = tmp_path / name
+    revised.write_text(text.replace(old, new), encoding="utf-8")
+    run(FIXTURES / name)
+    n = count(db, "raw.record where kind = 'fix'")
+    result = run(revised)
+    assert count(db, "raw.record where kind = 'fix'") == n and re.search(r"new=1\b", result.output)
+    lat = float(new.replace('"', "").replace(";", ",").split(",")[0])
+    assert count(db, f"canonical.event where ST_Y(geom) = {lat}") == 1

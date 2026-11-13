@@ -30,6 +30,7 @@ WC_LOCATIONS = re.compile(r"^(?P<id>.+)-Locations\.csv$", re.I)
 WC_RUN = re.compile(r"^(?P<base>.+)-(?P<run>\d+)$")  # an id that may be `<id>-<solver run>`
 MAX_MEMBER_BYTES = 200_000_000  # a zip member bigger than this unzipped is not read (checked before reading)
 PAGE = 5000
+REVISION = ("row", "extras", "doppler_revision")  # a stored Kinéis location is never replaced by a lower revision
 
 
 class Input(NamedTuple):
@@ -134,9 +135,15 @@ def read_inputs(paths: Iterable[str | Path]) -> Iterator[Input]:
 
 
 def fix_key(study: str, vendor: str, fix: dict) -> str:
-    """Same study, vendor, tag, time, position and fix type: same key, so importing a file twice stores it once.
-    The study is part of it so two teams importing the same rows keep their own records."""
-    parts = [study, vendor, fix["tag"], iso_z(fix["ts"]), f"{fix['lat']:.6f}", f"{fix['lon']:.6f}", fix["fix_type"]]
+    """One key per location, so a revised position replaces the fix instead of adding a second one.
+
+    The vendor's own id for the location when there is one (Kinéis dopplerLocId: every revision of a Doppler
+    location shares it); otherwise the tag, the time to the second and the fix type (Argos: platform, location date
+    and type). A WC FastGPS re-solve or Argos reprocessing therefore replaces the fix when it keeps the time to the
+    second; whether re-solves always do is unverified. The position is not part of the key. The study is, so two
+    teams importing the same rows keep their own records."""
+    identity = fix.get("ident") or f"{iso_z(fix['ts'].replace(microsecond=0))}|{fix['fix_type']}"
+    parts = [study, vendor, fix["tag"], identity]
     return hashlib.sha1("|".join(parts).encode()).hexdigest()
 
 
@@ -185,7 +192,7 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         result.unresolved += payload["deployment"] is None
         records[fix_key(team.id, result.vendor, fix)] = payload
     result.rows, result.fixes, result.skipped = parsed.rows, len(records), parsed.skipped
-    result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id, ignore=("file",))
+    result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id, ignore=("file",), rank=REVISION)
     return result
 
 
@@ -205,7 +212,7 @@ def reresolve(conn: psycopg.Connection, team: Team, run_id: int | None) -> int:
             fresh = _fix_payload(team, p["vendor"], p["row"], p["file"])
             if fresh != p:
                 updates.append((r["source_key"], fresh))
-        changed += put_changed(conn, SOURCE, "fix", updates, run_id, ignore=("file",))
+        changed += put_changed(conn, SOURCE, "fix", updates, run_id, ignore=("file",), rank=REVISION)
 
 
 def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path], run_id: int | None,

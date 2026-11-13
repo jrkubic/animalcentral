@@ -106,8 +106,9 @@ class Parsed:
         self.skipped[reason] += 1
 
     def add(self, *, tag: Any, ts: datetime, lon: Any, lat: Any, sensor: str, fix_type: str, lc: str | None = None,
-            error_m: float | None = None, extras: dict[str, Any] | None = None) -> bool:
-        """Append a fix, or count why not. Returns True when it was added."""
+            error_m: float | None = None, extras: dict[str, Any] | None = None, ident: str | None = None) -> bool:
+        """Append a fix, or count why not. Returns True when it was added. `ident` is the vendor's own id for the
+        location (a Kinéis dopplerLocId), when it has one: the import keys the fix on it."""
         x, y = num(lon), num(lat)
         if x is None or y is None:
             self.skip("no position")
@@ -119,7 +120,9 @@ class Parsed:
         if x == 0 and y == 0:  # several vendors write 0,0 for "no fix"
             self.skip("position 0,0")
             return False
-        self.fixes.append({"tag": str(tag), "ts": ts, "lon": x, "lat": y, "sensor": sensor, "lc": lc or None,
-                           "error_m": error_m, "fix_type": fix_type,
-                           "extras": {k: v for k, v in (extras or {}).items() if v is not None}})
+        fix = {"tag": str(tag), "ts": ts, "lon": x, "lat": y, "sensor": sensor, "lc": lc or None, "error_m": error_m,
+               "fix_type": fix_type, "extras": {k: v for k, v in (extras or {}).items() if v is not None}}
+        if ident:
+            fix["ident"] = ident
+        self.fixes.append(fix)
         return True
