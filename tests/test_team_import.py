@@ -371,3 +371,33 @@ def test_renaming_an_animal_leaves_no_old_rows(db, run):
     assert count(db, "canonical.individual where uid = 'team:fixture-team:T1'") == 0
     assert count(db, "canonical.event e join canonical.deployment d on d.uid = e.deployment_uid "
                      "where d.individual_uid = 'team:fixture-team:T1-renamed'") == 4
+
+
+LOTEK = "Device ID,Date & Time [GMT],Latitude,Longitude,Fix Status\n"
+
+
+@pytest.mark.db
+def test_lotek_fixes_in_the_same_minute_are_all_kept(db, run, tmp_path):
+    # Excel re-saves Lotek times to the minute (serials to ~86 s): fixes of a burst share a time, not a position
+    burst = tmp_path / "burst.csv"
+    burst.write_text(LOTEK + "".join(f"45001,9/14/2024 13:00,35.{i}000,-76.5,3D Fix\n" for i in range(1, 4)))
+    result = run(burst)
+    assert "fixes=3" in result.output and count(db, "raw.record where kind = 'fix'") == 3
+
+
+@pytest.mark.db
+def test_rows_sharing_a_key_are_counted_not_dropped_silently(db, run, tmp_path):
+    header, *rows = (FIXTURES / "wc-2024-1-Locations.csv").read_text(encoding="utf-8").splitlines()
+    same_second = rows[2].replace("36.1100,-75.3400", "36.2000,-75.4000")  # another Argos row, same Ptt and time
+    one = tmp_path / "one-Locations.csv"
+    one.write_text("\n".join([header, rows[2], same_second]) + "\n")
+    result = run(one)
+    assert "fixes=1" in result.output and "same second as another fix 1" in result.output
+    # across files of one import too; the identical row in a second file is not a loss and is not counted
+    other = tmp_path / "other-Locations.csv"
+    other.write_text("\n".join([header, rows[2], rows[3]]) + "\n")
+    third = tmp_path / "third-Locations.csv"
+    third.write_text("\n".join([header, same_second]) + "\n")
+    result = run(other, third)
+    line = {name: next(x for x in result.output.splitlines() if name in x) for name in (other.name, third.name)}
+    assert "same second" not in line[other.name] and "same second as another fix 1" in line[third.name]

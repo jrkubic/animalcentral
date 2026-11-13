@@ -31,7 +31,9 @@ WC_LOCATIONS = re.compile(r"^(?P<id>.+)-Locations\.csv$", re.I)
 WC_RUN = re.compile(r"^(?P<base>.+)-(?P<run>\d+)$")  # an id that may be `<id>-<solver run>`
 MAX_MEMBER_BYTES = 200_000_000  # a zip member bigger than this unzipped is not read (checked before reading)
 PAGE = 5000
-REVISION = ("row", "extras", "doppler_revision")  # a stored Kinéis location is never replaced by a lower revision
+REVISION = ("row", "extras", "doppler_revision")
+POSITIONED = {"lotek"}  # no revised positions: the position is part of the fix key (see fix_key)
+SAME_KEY = "same second as another fix"  # a stored Kinéis location is never replaced by a lower revision
 
 
 class Input(NamedTuple):
@@ -140,10 +142,17 @@ def fix_key(study: str, vendor: str, fix: dict) -> str:
 
     The vendor's own id for the location when there is one (Kinéis dopplerLocId: every revision of a Doppler
     location shares it); otherwise the tag, the time to the second and the fix type (Argos: platform, location date
-    and type). A WC FastGPS re-solve or Argos reprocessing therefore replaces the fix when it keeps the time to the
-    second; whether re-solves always do is unverified. The position is not part of the key. The study is, so two
-    teams importing the same rows keep their own records."""
-    identity = fix.get("ident") or f"{iso_z(fix['ts'].replace(microsecond=0))}|{fix['fix_type']}"
+    and type, one location per satellite pass). A WC FastGPS re-solve or Argos reprocessing therefore replaces the fix
+    when it keeps the time to the second; whether re-solves always do is unverified. Vendors whose positions are never
+    revised (POSITIONED: Lotek) keep the position in the key, since a burst of fixes, or a file Excel re-saved to the
+    minute, puts different fixes at the same time. The study is in the key, so two teams importing the same rows
+    keep their own records."""
+    ts, kind = fix["ts"], fix["fix_type"]
+    if vendor in POSITIONED:
+        when = f"{iso_z(ts)}|{fix['lat']:.6f}|{fix['lon']:.6f}"
+    else:
+        when = iso_z(ts.replace(microsecond=0))
+    identity = fix.get("ident") or f"{when}|{kind}"
     parts = [study, vendor, fix["tag"], identity]
     return hashlib.sha1("|".join(parts).encode()).hexdigest()
 
@@ -175,11 +184,17 @@ def write_catalog(conn: psycopg.Connection, team: Team, run_id: int | None) -> N
                  (SOURCE, f"{study_uid}:", [f"{study_uid}:{d.vendor}:{d.tag}" for d in team.deployments]))
 
 
+def _revision(row: dict) -> object:
+    return (row.get("extras") or {}).get("doppler_revision")
+
+
 def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, explicit: bool, run_id: int | None,
-                vendor: str | None = None, date_order: str | None = None) -> FileResult:
+                vendor: str | None = None, date_order: str | None = None,
+                seen: dict[str, dict] | None = None) -> FileResult:
     """Parse one file and store its fixes. A stored fix is only rewritten when the fix itself changed: `file` is not
     compared, so the same rows from another path, or from a second file (a WC zip's un-numbered and solver-run
-    Locations), change nothing."""
+    Locations), change nothing. `seen` (key -> row) spans the whole import, so rows sharing a key across files are
+    caught too."""
     result = FileResult(name)
     text = decode(data)
     result.vendor = vendor or detect(name, text)
@@ -194,11 +209,20 @@ def import_file(conn: psycopg.Connection, team: Team, name: str, data: bytes, ex
         result.ignored = not explicit and vendor is not None
         result.error = f"{result.vendor}: {exc}"
         return result
-    records = {}
+    records, seen = {}, seen if seen is not None else {}
     for fix in parsed.fixes:
-        payload = _fix_payload(team, result.vendor, json_safe(fix), name)
+        key, row = fix_key(team.id, result.vendor, fix), json_safe(fix)
+        earlier = seen.get(key)
+        # Two different rows with one key in this import (the same tag, time and type): the first is kept and the
+        # other counted, so the summary shows it. The same row again (a WC zip's two Locations files) is no loss,
+        # and a higher Kinéis revision from a later file is a correction (the stored rank decides).
+        if earlier is not None and earlier != row and _revision(earlier) == _revision(row):
+            parsed.skip(SAME_KEY)
+            continue
+        seen[key] = row
+        payload = _fix_payload(team, result.vendor, row, name)
         result.unresolved += payload["deployment"] is None
-        records[fix_key(team.id, result.vendor, fix)] = payload
+        records[key] = payload
     result.rows, result.fixes, result.skipped = parsed.rows, len(records), parsed.skipped
     result.new = put_changed(conn, SOURCE, "fix", records.items(), run_id, ignore=("file",), rank=REVISION)
     return result
@@ -228,12 +252,13 @@ def import_team(conn: psycopg.Connection, team: Team, paths: Iterable[str | Path
     """Write the study, deployments and every file's fixes; commit after each file."""
     write_catalog(conn, team, run_id)
     conn.commit()
-    results = []
+    results, seen = [], {}
     for item in read_inputs(paths):
         if item.skip:
             results.append(FileResult(item.name, error=item.skip, ignored=True))
             continue
-        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, date_order))
+        results.append(import_file(conn, team, item.name, item.data, item.explicit, run_id, vendor, date_order,
+                                   seen))
         conn.commit()
     reresolve(conn, team, run_id)
     conn.commit()
