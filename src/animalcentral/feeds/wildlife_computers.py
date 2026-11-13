@@ -52,7 +52,8 @@ class Client(FeedClient):
     def _download(self, pull: Pull, d: dict[str, str | None], name: str) -> None:
         data = self._post({"action": "download_deployment", "id": d["id"]})
         try:
-            members = list(zip_inputs(f"wildlife_computers:{name}.zip", data))
+            # the portal id is in the name: deployments of a reused Ptt can share a DeployID, and names key targets
+            members = list(zip_inputs(f"wildlife_computers:{name}-{d['id']}.zip", data))
         except zipfile.BadZipFile:  # WC clients retry corrupt zips; this deployment's cursor stays, so we do too
             raise FeedError(f"deployment {d['id']} did not download as a zip") from None
         for item in members:

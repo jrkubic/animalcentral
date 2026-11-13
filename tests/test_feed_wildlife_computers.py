@@ -85,8 +85,8 @@ def test_only_the_team_s_changed_deployments_are_downloaded(httpx_mock):
     cursor = json.dumps({"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"})
     pull = client().pull(cursor, NOW)
     assert [(i.name, i.skip) for i in pull.inputs] == [
-        ("wildlife_computers:LH2024_B.zip!222222-Argos.csv", None),
-        ("wildlife_computers:LH2024_B.zip!222222-Locations.csv", None)]
+        ("wildlife_computers:LH2024_B-5f1a2b3c4d5e6f7a8b9c0d1e.zip!222222-Argos.csv", None),
+        ("wildlife_computers:LH2024_B-5f1a2b3c4d5e6f7a8b9c0d1e.zip!222222-Locations.csv", None)]
     assert pull.vendor is None  # the import detects the Locations file, as for a zip on the command line
     assert json.loads(pull.cursor) == {"5f1a2b3c4d5e6f7a8b9c0d1e": "1730000000",
                                        "5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
@@ -145,7 +145,7 @@ def test_a_corrupt_zip_fails_only_its_deployment(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
     pull = client().pull(None, NOW)
     assert list(pull.failures) == ["deployment LH2024_B"] and "did not download as a zip" in str(pull.failures)
-    assert {i.name.split("!")[0] for i in pull.inputs} == {"wildlife_computers:LH2024_A.zip"}
+    assert {i.name.split("!")[0] for i in pull.inputs} == {"wildlife_computers:LH2024_A-5f1a2b3c4d5e6f7a8b9c0d1f.zip"}
     assert json.loads(pull.cursor) == {"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
 
 
@@ -154,5 +154,26 @@ def test_an_unreadable_member_holds_back_only_its_deployment_s_cursor(httpx_mock
     for _ in range(2):
         httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
     pull = client().pull(None, NOW)
-    bad = {i.name for i in pull.inputs if i.name.startswith("wildlife_computers:LH2024_B.zip!")}
+    bad = {i.name for i in pull.inputs if i.name.startswith("wildlife_computers:LH2024_B-5f1a2b3c4d5e6f7a8b9c0d1e.zip!")}
     assert json.loads(pull.cursor_after(bad)) == {"5f1a2b3c4d5e6f7a8b9c0d1f": "1720000000"}
+
+
+REUSED = b"""<data>
+  <deployment><id>aaaaaaaaaaaaaaaaaaaaaaa1</id><deploy_id>222222</deploy_id>
+    <argos><ptt_decimal>222222</ptt_decimal></argos><last_update_date>1710000000</last_update_date></deployment>
+  <deployment><id>aaaaaaaaaaaaaaaaaaaaaaa2</id><deploy_id>222222</deploy_id>
+    <argos><ptt_decimal>222222</ptt_decimal></argos><last_update_date>1730000000</last_update_date></deployment>
+</data>"""
+
+
+def test_two_deployments_of_a_reused_ptt_keep_their_own_inputs_and_cursor(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", match_content=LIST_BODY, content=REUSED)
+    for _ in range(2):
+        httpx_mock.add_response(url=URL, method="POST", content=portal_zip())
+    pull = client().pull(None, NOW)
+    names = [i.name for i in pull.inputs]
+    assert len(names) == len(set(names)) == 4  # nothing overwritten
+    first = {n for n in names if "aaaaaaaaaaaaaaaaaaaaaaa1" in n}
+    assert len(first) == 2
+    # the first deployment's files could not be read: only the second advances
+    assert json.loads(pull.cursor_after(first)) == {"aaaaaaaaaaaaaaaaaaaaaaa2": "1730000000"}
