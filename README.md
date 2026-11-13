@@ -21,6 +21,43 @@ The database init scripts (PostGIS setup and the `animalcentral_test` database) 
 
 Put your Movebank login in `.env`. With the login blank, Movebank fails clearly and the other sources still run.
 
+## Import your own tags
+
+A team describes its project in one TOML file: the study, and one `[[deployment]]` per tag on an animal. Then it
+imports the files its vendors give it. `demo/` is a worked, synthetic example (see `demo/README.md`):
+
+```
+uv run animalcentral import demo/team.toml demo/      # files, folders or zips; prints rows / fixes / unresolved per file
+```
+
+```toml
+[study]
+id = "my-project"                    # becomes the study uid team:my-project
+title = "Carolina loggerheads"
+contact = "Field lead <lead@example.org>"
+license = "CC-BY-4.0"
+redistributable = true               # include it in the CSV export (the default)
+
+[[deployment]]
+tag = "235617"                       # WC Ptt (or DeployID), Lotek Device ID, Argos platform id, Kinéis deviceRef
+vendor = "wildlife_computers"        # wildlife_computers | lotek | argos | kineis
+animal = "LH-01"
+species = "Caretta caretta"
+deploy_on = 2024-06-01T14:00:00Z
+deploy_off = 2024-11-30T00:00:00Z    # optional
+```
+
+- **Formats:** Wildlife Computers portal `*-Locations.csv` (or the portal zip), the Lotek Web Service CSV, ArgosWS
+  `getCsv` and DIAG text, and a saved Kinéis `/retrieve-bulk` JSON response. The vendor is detected from the headers;
+  pass `--vendor` when it cannot be. Details and sources: `docs/vendor-formats.md`.
+- **Your tags are private:** their study has access "Your tags (private)", they draw in magenta under the "Your tags"
+  source, and they stay on the machine that imported them (there is no login; see the phase 2 design, §9).
+- **Fixes outside every deployment** are kept and listed as mapping errors (`animalcentral report`). Add or widen a
+  deployment and run the import again, with or without the files: stored fixes are matched against the edited team
+  file. Importing the same file twice changes nothing.
+- The import maps the team's data and runs QC on the team's fixes only (`animalcentral qc --source team`), so it
+  does not rescan the public data. Cross-source duplicates are found by the full `animalcentral qc`.
+
 ## What is loaded (2026-11-12)
 
 The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studies it skipped were fetched month by month on 2026-11-12, which took about 50 minutes plus 40 minutes of mapping and QC. Both runs had 0 mapping errors. Details and evidence are in `docs/spike-notes.md`.
