@@ -90,8 +90,9 @@ uv run animalcentral watch demo/team.toml --replay demo/ --once            # the
 ```
 
 - **Each cycle** pulls every feed since its cursor and imports what came the same way as `import` (same keys, so a
-  fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data and runs its QC.
-  The map tiles are refreshed only after new fixes arrive, at most every `--tiles-every` (default 60m).
+  fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data, runs its QC and
+  evaluates its alert rules, sending what changed (see Alerts). The map tiles are refreshed only after new fixes
+  arrive, at most every `--tiles-every` (default 60m).
 - **A failing feed** (a refused login, a vendor outage) is reported and skipped; the others still run, and its
   cursor stays put, so the next cycle asks again. Within a feed, one failing device, platform or deployment does not
   stop the rest: they are imported and the run lists what failed. Every feed is a run in `animalcentral report`
@@ -101,6 +102,58 @@ uv run animalcentral watch demo/team.toml --replay demo/ --once            # the
 - **Unverified:** no client has been run against a live vendor account yet. Each follows the vendor's documentation
   and open-source clients (`docs/vendor-formats.md`, "What our client sends"). ArgosWS keeps only 20 days of data;
   older Argos data needs a file import.
+
+## Alerts
+
+`[[alert]]` rules in the team file watch your tags. `demo/team.toml` has one of each (see `demo/README.md`):
+
+```toml
+[[alert]]
+id = "wind-area"                     # optional; names the rule's alerts (default: kind and place, e.g. geofence-1)
+kind = "geofence"                    # opens at the first fix inside the area, closes at the first fix outside
+area = "areas/wind-area.geojson"     # a GeoJSON file next to the team file, or WKT: "POLYGON((lon lat, ...))"
+area_name = "Kitty Hawk WEA"
+on = "enter"                         # or "exit": the mirror image
+species = ["Caretta caretta"]        # optional: only these species, or animals = ["LH-01"]; default: every tag
+severity = "warning"                 # info | warning (default) | critical
+
+[[alert]]
+kind = "silence"                     # no fix for more than `hours`; closes at the next fix
+hours = 48
+
+[[alert]]
+kind = "stationary"                  # 3+ fixes over at least `hours`, all within radius_m of the first one
+radius_m = 200
+hours = 72
+severity = "critical"
+
+[notify]
+webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
+map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
+```
+
+```
+uv run animalcentral alerts teams/my-project.toml             # print what opened or closed, and what is open
+uv run animalcentral alerts teams/my-project.toml --rebuild   # drop the team's alerts and recompute them
+uv run animalcentral alerts teams/my-project.toml --notify    # the same, and send what changed
+```
+
+- **Episodes.** An alert opens and may close. Each is computed from the deployment's own fixes inside its window,
+  so recomputing gives the same alerts, and alerts whose data or rule changed are replaced. Geofence and stationary
+  rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
+  transmits. A tag that never reported is silent from its `deploy_on`. A fix on the edge of an area is inside. An
+  alert still open when its deployment ends is closed then.
+- **Notifications** go out only from live runs: every `watch` cycle (an `alerts` step after QC) and
+  `alerts --notify`. Other runs record what they find as dealt with, and a rule's first evaluation (a new rule, or
+  one whose settings changed) is silent, so a team's history never fires. A plain `alerts` while `watch` runs
+  therefore takes the changes it finds away from `watch`.
+- **The webhook** gets one JSON POST per opening or closing: `transition`, `kind`, `rule`, `severity`, `animal`,
+  `species`, `tag`, `vendor`, `opened_at`, `closed_at`, `position` (the fix that opened it), `message` and `url`
+  (`<map_url>#alert=<id>`, which opens the alert on the map). `id` is unique per transition, so a receiver can drop
+  a repeat. A failed POST leaves the transition and those after it for the next cycle, sent in order. The cycle's
+  `alerts` step fails (exit status 1 with `--once`). Errors name the webhook's host only.
+- **The map** draws open alerts as rings (red critical, amber warning) and the 20 most recently closed ones faintly,
+  outlines geofence areas with dashes, and lists alerts in the panel. Click one to fly to it.
 
 ## What is loaded (2026-11-12)
 
