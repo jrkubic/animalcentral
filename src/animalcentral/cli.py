@@ -312,7 +312,7 @@ def watch(
 
 
 def _alert_line(t: dict, when: str, text: str) -> str:
-    return (f"#{t['alert_id']} {t['animal']} {t['kind']} {t['rule']} [{t['severity']}] {when} UTC: {text}")
+    return f"#{t['alert_id']} {t['animal']} {t['kind']} {t['rule']} [{t['severity']}] {when} UTC: {text}"
 
 
 @app.command("alerts")

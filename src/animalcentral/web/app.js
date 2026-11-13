@@ -210,7 +210,8 @@ const fmtTs = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "");
 // Open alerts, then the most recently closed ones (faint); an alert for a tag that never reported has no position.
 function alertFeatures() {
   const closed = alertRows.filter((a) => a.closed_at).sort((a, b) => b.closed_at.localeCompare(a.closed_at));
-  const shown = alertRows.filter((a) => !a.closed_at).concat(closed.slice(0, RECENT_CLOSED)).filter((a) => a.lon !== null);
+  const shown = alertRows.filter((a) => !a.closed_at).concat(closed.slice(0, RECENT_CLOSED))
+    .filter((a) => a.lon !== null);
   return { type: "FeatureCollection", features: shown.map((a) => ({ type: "Feature",
     geometry: { type: "Point", coordinates: [a.lon, a.lat] },
     properties: { id: a.id, severity: a.severity, closed: a.closed_at !== null } })) };
@@ -224,7 +225,8 @@ function alertItem(a) {
 
 function alertHtml(a) {
   const closed = a.closed_at ? `${fmtTs(a.closed_at)} (${a.close_reason})` : "still open";
-  const fix = a.fix_ts ? `${fmtTs(a.fix_ts)} at ${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}` : "none: the tag never reported";
+  const fix = a.fix_ts ? `${fmtTs(a.fix_ts)} at ${a.lat.toFixed(4)}, ${a.lon.toFixed(4)}`
+    : "none: the tag never reported";
   return `<div class="popup"><h3>${esc(a.animal)}: ${esc(a.rule_name)}</h3>
       <p class="note">${esc(a.message)}</p><dl>
       <dt>Alert</dt><dd>${esc(a.kind)}, ${esc(a.severity)}</dd>
@@ -328,7 +330,8 @@ function showStudy(uid, lngLat, note = "", others = []) {
 
 // One click handler for every layer: tracks and receivers first, otherwise all footprints under the cursor.
 map.on("click", (e) => {
-  const ring = map.getLayer("alert-rings") && map.queryRenderedFeatures(hitBox(e.point), { layers: ["alert-rings"] })[0];
+  const ring = map.getLayer("alert-rings")
+    && map.queryRenderedFeatures(hitBox(e.point), { layers: ["alert-rings"] })[0];
   if (ring) {
     showAlert(ring.properties.id);
     return;
