@@ -71,8 +71,9 @@ def test_resolve_by_vendor_tag_and_window(tmp_path):
     assert team.resolve("wildlife_computers", ["235617"], inside).animal == "LH-01"
     assert team.resolve("lotek", ["235617"], inside) is None  # the tag belongs to another vendor
     assert team.resolve("wildlife_computers", ["235617"], datetime(2024, 6, 1, 13, 59, tzinfo=UTC)) is None
-    assert team.resolve("wildlife_computers", ["235617"], datetime(2024, 11, 30, tzinfo=UTC)) is None  # off is exclusive
-    assert team.resolve("wildlife_computers", ["nope", "235617"], inside).animal == "LH-01"  # aliases are tried in order
+    off = datetime(2024, 11, 30, tzinfo=UTC)
+    assert team.resolve("wildlife_computers", ["235617"], off) is None  # deploy_off is exclusive
+    assert team.resolve("wildlife_computers", ["nope", "235617"], inside).animal == "LH-01"  # ids tried in order
     assert team.resolve("lotek", ["45021"], datetime(2030, 1, 1, tzinfo=UTC)).animal == "OS-01"  # open-ended
 
 

@@ -51,7 +51,8 @@ def test_2024_file_title_case_fastgps_and_deploy_id_fallback():
     assert gps6["ts"] == datetime(2024, 8, 14, 8, 12, 44, 254000, tzinfo=UTC) and gps6["extras"]["satellites"] == 6
     assert "satellites" not in gps_blank["extras"]  # 2016-17 FastGPS rows leave Quality blank
     assert argos_a["lc"] == "A" and argos_a["error_m"] is None  # no ellipse on this A row
-    assert argos_b["lc"] == "B" and argos_b["error_m"] == 2210 and argos_b["extras"]["semi_major_m"] == 8120  # Title Case
+    # Title Case ellipse columns are found too
+    assert argos_b["lc"] == "B" and argos_b["error_m"] == 2210 and argos_b["extras"]["semi_major_m"] == 8120
     assert no_ptt["tag"] == "LH2024_C"
 
 

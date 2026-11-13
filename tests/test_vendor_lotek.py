@@ -29,7 +29,8 @@ def test_web_service_csv_drops_rows_without_a_fix():
 
 def test_day_first_dates_are_detected_per_file():
     out = parse("lotek-dayfirst.csv")
-    assert [f["ts"] for f in out.fixes] == [datetime(2024, 3, 19, 12, tzinfo=UTC), datetime(2024, 4, 3, 12, 20, tzinfo=UTC)]
+    assert [f["ts"] for f in out.fixes] == [datetime(2024, 3, 19, 12, tzinfo=UTC),
+                                            datetime(2024, 4, 3, 12, 20, tzinfo=UTC)]
 
 
 def test_a_file_mixing_day_first_and_month_first_is_rejected():
