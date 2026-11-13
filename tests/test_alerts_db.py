@@ -180,10 +180,10 @@ def test_a_rule_whose_settings_change_is_evaluated_afresh_and_silently(db, make_
 
 @pytest.mark.db
 def test_a_closed_episode_whose_closing_fix_is_flagged_reopens(db, make_team):
-    team = make_team(QUIET)
-    seed(db, team, "LH-01", (0, -75.5, 35.5), (60, -75.5, 35.5))
+    team = make_team(WEA)
+    seed(db, team, "LH-01", (0, -75.5, 35.5), (5, -74.5, 35.5), (9, -73.5, 35.5))
     alerts.evaluate(db, team, T0 + 70 * H)
-    db.execute("update canonical.event set qc_flags = '{low_argos_class}' where uid = 'team:LH-01:60'")
+    db.execute("update canonical.event set qc_flags = '{low_argos_class}' where uid = 'team:LH-01:9'")
     db.commit()
     assert alerts.evaluate(db, team, T0 + 70 * H, live=True) == []
     (row,) = stored(db)

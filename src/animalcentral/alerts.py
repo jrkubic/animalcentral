@@ -1,8 +1,11 @@
 """Alerts (design §5): episodes computed from each deployment's history by the team file's [[alert]] rules.
 
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
-deployment window, with QC-flagged fixes (and fixes after `now`) left out, so the same data always gives the same
-episodes. Team data is small, so this runs in Python over every fix each time.
+deployment window, with fixes after `now` left out, so the same data always gives the same episodes. Geofence and
+stationary rules also leave out QC-flagged fixes, whose positions are not to be trusted; silence counts them, since a
+class B fix is a poor position but still proof that the tag transmits (with 40% of turtle Argos fixes flagged B or
+Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily). Team data is small, so this runs
+in Python over every fix each time.
 
 evaluate() stores the episodes in ops.alert (one row per rule, deployment and opening time), deletes stored ones
 that no longer follow from the data or the team file, and returns the transitions: episodes newly opened, newly
@@ -43,7 +46,7 @@ class Fix:
     lon: float
     lat: float
     inside: bool = False  # geofence rules: the fix lies in the rule's area (PostGIS decides, see evaluate)
-    flagged: bool = False  # carries QC flags: never used by a rule
+    flagged: bool = False  # carries QC flags: only silence uses it (see the module docstring)
 
 
 @dataclass(frozen=True)
@@ -139,14 +142,17 @@ def _stationary(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime)
 
 RULES: dict[str, Callable[[AlertRule, Deployment, list[Fix], datetime], list[Episode]]] = {
     "silence": _silence, "geofence": _geofence, "stationary": _stationary}
+COUNTS_FLAGGED = {"silence"}  # rules about the tag transmitting, not about where the animal is
 
 
 def episodes(rule: AlertRule, d: Deployment, fixes: Iterable[Fix], now: datetime) -> list[Episode]:
-    """Every episode of `rule` on deployment `d`, as of `now`. Uses the deployment's unflagged fixes inside its
-    window and no later than now, in time order (uid breaks ties, so the result never depends on input order)."""
+    """Every episode of `rule` on deployment `d`, as of `now`. Uses the deployment's fixes inside its window and no
+    later than now (unflagged ones only, except for silence), in time order (uid breaks ties, so the result never
+    depends on input order)."""
     if not rule.applies(d) or d.deploy_on > now:
         return []
-    usable = sorted((f for f in fixes if not f.flagged and d.contains(f.ts) and f.ts <= now),
+    flagged_ok = rule.kind in COUNTS_FLAGGED
+    usable = sorted((f for f in fixes if (flagged_ok or not f.flagged) and d.contains(f.ts) and f.ts <= now),
                     key=lambda f: (f.ts, f.uid))
     return [_ended(e, d, now) for e in RULES[rule.kind](rule, d, usable, now)]
 

@@ -67,9 +67,12 @@ def test_silence_with_a_single_fix():
     assert spans(episodes(SILENCE, OPEN_DEP, [fix(5)], T0 + 54 * H)) == [(53, None, None)]
 
 
-def test_silence_ignores_flagged_fixes_and_fixes_outside_the_deployment():
+def test_silence_counts_flagged_fixes_and_ignores_fixes_outside_the_deployment():
+    # a class B fix (QC-flagged) is a poor position but proof the tag transmits: it ends a silence
     track = [fix(0), fix(30, flagged=True), fix(40 * 24, n="after")]  # the last is after deploy_off
-    assert spans(episodes(SILENCE, DEP, track, LATER)) == [(48, 29 * 24, "deployment ended")]
+    assert spans(episodes(SILENCE, DEP, track, LATER)) == [(78, 29 * 24, "deployment ended")]
+    early = Fix("early", T0 - 30 * H, LON, LAT)  # before deploy_on: the tag on the bench, not the animal
+    assert spans(episodes(SILENCE, DEP, [early], T0 + 30 * H)) == [(24, None, None)]
 
 
 def test_silence_ignores_fixes_after_now():
