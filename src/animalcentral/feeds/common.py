@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import json
 import os
+import pyexpat
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping
 from urllib.parse import quote, quote_plus
+from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
 from animalcentral.http import Http, HttpError
@@ -87,6 +89,19 @@ class Pull:
     @property
     def cursor(self) -> str | None:
         return self.cursor_after()
+
+
+SAFE_EXPAT = (2, 4, 1)
+
+
+def parse_xml(data: str | bytes) -> ElementTree.Element:
+    """Vendor XML, parsed with the stdlib. That is safe only with expat 2.4.1 or later, which limits entity
+    expansion ("billion laughs"); external entities are never resolved. An older expat refuses rather than risks it,
+    since a dependency (defusedxml) would be needed otherwise."""
+    if tuple(pyexpat.version_info) < SAFE_EXPAT:
+        found = ".".join(map(str, pyexpat.version_info))
+        raise FeedError(f"vendor XML needs expat 2.4.1 or later (this Python has {found}): upgrade Python")
+    return ElementTree.fromstring(data)
 
 
 def load_cursor(text: str | None) -> dict[str, Any]:

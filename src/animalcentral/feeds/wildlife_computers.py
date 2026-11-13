@@ -13,7 +13,7 @@ from datetime import datetime
 from urllib.parse import urlencode
 from xml.etree import ElementTree
 
-from animalcentral.feeds.common import FeedClient, FeedError, Pull
+from animalcentral.feeds.common import FeedClient, FeedError, Pull, parse_xml
 from animalcentral.team_import import zip_inputs
 
 URL = "https://my.wildlifecomputers.com/services/"
@@ -31,9 +31,7 @@ def _text(node: ElementTree.Element, path: str) -> str | None:
 
 def deployments(xml: bytes) -> list[dict[str, str | None]]:
     """The deployments in a get_deployments response: id, deploy_id, ptt and last_update (epoch seconds)."""
-    # The stdlib parser (expat >= 2.4) limits entity expansion and resolves no external entities, which covers what
-    # a vendor's XML could do to us; defusedxml would add a dependency for no further protection here.
-    root = ElementTree.fromstring(xml)
+    root = parse_xml(xml)
     if root.tag != "data":  # the layout is reconstructed from clients: fail loudly rather than pull nothing
         raise FeedError(f"get_deployments returned <{root.tag}>, not <data>")
     return [{"id": _text(d, "id"), "deploy_id": _text(d, "deploy_id"), "ptt": _text(d, "argos/ptt_decimal"),

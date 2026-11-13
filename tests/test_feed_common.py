@@ -32,3 +32,15 @@ def test_an_error_body_is_masked_before_it_is_cut_short(httpx_mock):
         p = c.pull(None, NOW)
         raise FeedError("; ".join(p.failures.values()))
     assert SECRETS["PASSWORD"][:5] not in str(err.value) and "***" in str(err.value)
+
+
+@pytest.mark.parametrize("version", [(2, 2, 10), (2, 4, 0)])
+def test_xml_from_a_vendor_is_refused_with_an_old_expat(monkeypatch, version):
+    import pyexpat
+    from animalcentral.feeds.argos import unwrap
+    from animalcentral.feeds.wildlife_computers import deployments
+    monkeypatch.setattr(pyexpat, "version_info", version)
+    with pytest.raises(FeedError, match=r"expat 2\.4\.1 or later"):
+        deployments(b"<data></data>")
+    with pytest.raises(FeedError, match=r"expat 2\.4\.1 or later"):
+        unwrap("<return>a</return>")

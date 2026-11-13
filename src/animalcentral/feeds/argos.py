@@ -10,10 +10,9 @@ from __future__ import annotations
 import math
 import re
 from datetime import datetime, timedelta
-from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 
-from animalcentral.feeds.common import CredentialsError, FeedClient, FeedError, Pull, newest
+from animalcentral.feeds.common import CredentialsError, FeedClient, FeedError, Pull, newest, parse_xml
 from animalcentral.team_import import Input
 from animalcentral.vendors import argos
 
@@ -42,11 +41,10 @@ def unwrap(response: str, check: str = "the Argos username and password") -> str
         fault = FAULT.search(response)
         detail = f": {fault.group(1).strip()[:200]}" if fault else ""
         raise FeedError(f"the getCsv response has no <return> element{detail}")
-    # Parsing the element (rather than unescaping by hand) also decodes numeric references and CDATA. The stdlib
-    # parser resolves no external entities and limits entity expansion (expat >= 2.4).
-    text = ElementTree.fromstring(f"<return>{m.group(1)}</return>").text or ""
+    # Parsing the element (rather than unescaping by hand) also decodes numeric references and CDATA.
+    text = parse_xml(f"<return>{m.group(1)}</return>").text or ""
     if text.lstrip().startswith("<"):
-        errors = ElementTree.fromstring(text.strip()).iter("error")
+        errors = parse_xml(text.strip()).iter("error")
         codes = [(e.get("code"), (e.text or "").strip()) for e in errors]
         if codes and all(code == NO_DATA for code, _ in codes):
             return ""
