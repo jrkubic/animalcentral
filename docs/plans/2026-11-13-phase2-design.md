@@ -131,6 +131,9 @@ The page reads alerts from `GET /api/alerts`. It shows open alerts as markers an
     `device_limit`. `prune_after_days` deletes the devices of long-ended deployments. Devices of deployments taken
     out of the team file are never deleted, only listed.
 
+  Live run (2026-12-01, local CE 4.4.1): the demo team pushed as 7 devices and all 3,754 fixes in 6 s, a second
+  push changed nothing, and its open alert was raised, cleared and raised again as the alerts changed.
+
 ## 7. Map and API
 
 - **Sources:** a "Your tags" source checkbox and colour (`team`, magenta).

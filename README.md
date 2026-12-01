@@ -180,8 +180,8 @@ uv run --env-file .env animalcentral push thingsboard teams/my-project.toml
 
 The first time you open `http://localhost:8080`, ThingsBoard asks for its free licence key (CE 4.4 on). The setup
 page links to the portal that issues it, then asks for a system administrator account. `LOAD_DEMO=true` adds the
-demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator and create an API
-key under the account menu (Profile, API keys) for `TB_API_KEY`.
+demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator (not the system
+administrator), create an API key for that user, and put it in `.env` as `TB_API_KEY`.
 
 - **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, with the species as label. Server attributes hold
   the study, animal, species, tag, vendor, `deploy_on`, `deploy_off` and licence. A device of that name that
