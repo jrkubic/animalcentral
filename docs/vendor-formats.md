@@ -146,6 +146,8 @@ Device Name,Device ID,Date & Time [GMT],Date & Time [Local],Latitude,Longitude,A
 
 - Seen in three independent public files ([COLLAR] `inst/extdata/lotek.CSV`; a 2016-17 UC Davis file; a 2024 file
   with a UTF-8 BOM and without `Main [V],Back [V]`). An older variant has no `Device Name` ([AKROGIS], format "N").
+- `Main [V]` and `Back [V]` (main and backup battery volts) are kept as `main_v` and `backup_v`; the battery alert
+  rule reads `main_v`.
 - `Date & Time [GMT]` is UTC; `[Local]` is a fixed user/device offset (OBSERVED: -7 h, -8 h, +9:30 h). We read GMT
   and ignore Local.
 - **Raw date string UNVERIFIED:** every public sample was re-saved by Excel (serials such as `43374.292`,

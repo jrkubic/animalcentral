@@ -1,6 +1,9 @@
 services:
   db:
-    image: postgis/postgis:16-3.4
+    # postgis/postgis is amd64 only. On a Raspberry Pi set POSTGIS_IMAGE=imresamu/postgis:16-3.4 in .env: the
+    # multi-arch build of the same image (PostgreSQL 16, PostGIS 3.4), on a newer Debian. Not for an existing volume:
+    # its glibc sorts text differently, so a volume made with the default image would need a REINDEX first.
+    image: ${POSTGIS_IMAGE:-postgis/postgis:16-3.4}
     environment:
       POSTGRES_USER: animalcentral
       POSTGRES_PASSWORD: animalcentral

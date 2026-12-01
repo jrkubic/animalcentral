@@ -128,6 +128,11 @@ radius_m = 200
 hours = 72
 severity = "critical"
 
+[[alert]]
+kind = "battery"                     # the tag's main battery under below_v for `readings` readings in a row
+below_v = 3.4
+readings = 3                         # optional (the default); closes after as many good readings in a row
+
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
 map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
@@ -144,6 +149,10 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
   rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
   transmits. A tag that never reported is silent from its `deploy_on`. A fix on the edge of an area is inside. An
   alert still open when its deployment ends is closed then.
+- **Battery** reads the voltage that comes with each fix: today that is Lotek's `Main [V]` (files and the Web
+  Service), so the rule never opens for other vendors' tags. Wildlife Computers' `-Status.csv` files and Argos sensor
+  data may carry voltages too; neither is read yet. Several readings in a row are needed because one reading can dip
+  in the cold. Files imported before this rule existed carry no voltage: import them again.
 - **Notifications** go out only from live runs: every `watch` cycle (an `alerts` step after QC) and
   `alerts --notify`. Other runs record what they find as dealt with, and a rule's first evaluation (a new rule, or
   one whose settings changed) is silent, so a team's history never fires. A plain `alerts` while `watch` runs
@@ -183,7 +192,7 @@ page links to the portal that issues it, then asks for a system administrator ac
 demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator (not the system
 administrator), create an API key for that user, and put it in `.env` as `TB_API_KEY`.
 
-- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, with the species as label. Server attributes hold
+- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, labelled `<animal>, <species>`. Server attributes hold
   the study, animal, species, tag, vendor, `deploy_on`, `deploy_off` and licence. A device of that name that
   animalcentral did not make is never taken over: the deployment is skipped and the run fails, naming it. (Your own
   device for a deployment you edited, say a corrected `deploy_on`, is reused and gets the history again.)
@@ -201,6 +210,40 @@ administrator), create an API key for that user, and put it in `.env` as `TB_API
   1,000 devices, or commercial use up to 100 on one server (BUSL 1.1; earlier versions are Apache 2.0). A push warns
   at 90% of `device_limit`. Ended deployments keep their devices unless `prune_after_days` is set; their fixes stay
   in the database either way. Devices of deployments you take out of the team file are listed, never deleted.
+
+**A ready-made dashboard.** `thingsboard/animalcentral-dashboard.json` shows every `animal-tag` device:
+- a map of each animal's track, one colour per animal, with a popup per fix (time, Argos class, QC flags, battery);
+- a table of the animals with their latest fix and battery voltage;
+- the alarms from your alert rules, with acknowledge and clear;
+- a chart of each collar's battery voltage.
+
+Import it under Dashboards, +, Import dashboard, or create or update it from the command line:
+
+```
+uv run --env-file .env python scripts/thingsboard_dashboard.py --upload    # regenerates the JSON from this ThingsBoard
+```
+
+It opens on the last 30 days; pick an earlier window in the dashboard's time bar to see older tracks (the demo's are
+from 2024). The script builds every widget from the defaults of the ThingsBoard it reads, so run it again after
+upgrading ThingsBoard.
+
+![The dashboard over the demo's 2024 season](docs/img/tb-dashboard.png)
+
+## Running it on a Raspberry Pi
+
+Every container in `docker-compose.yml` runs on arm64 (64-bit Raspberry Pi OS): Martin, ThingsBoard
+(`thingsboard/tb-node`) and its Postgres as they are, and the database once `.env` on the Pi has
+`POSTGIS_IMAGE=imresamu/postgis:16-3.4`, the multi-arch build of `postgis/postgis` (which is amd64 only). The test
+suite passes against that image. animalcentral itself is Python and runs with `uv` as on any machine.
+
+- **Memory (an estimate, not yet measured on a Pi).** The pilot database holds 18.7M fixes and its tile refresh is
+  the heavy part; ThingsBoard is a JVM and wants 1 to 1.5 GB. A Pi 5 with 8 GB should run both; with 4 GB, expect to
+  choose between the public catalog and ThingsBoard.
+- **Disk.** Put the volumes on an SSD, not the SD card: the database is about 24 GB at pilot scale and is rewritten on
+  every tile refresh.
+- **Moving the data.** `docker compose exec -T db pg_dump -U animalcentral -Fc animalcentral > ac.dump` here, then
+  `pg_restore` into the Pi's fresh database, which builds every index anew. Re-run `init-db` afterwards. Don't point
+  the multi-arch image at a volume the default image made: it sorts text by a newer glibc, so it would need a REINDEX.
 
 ## What is loaded (2026-11-12)
 

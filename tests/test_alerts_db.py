@@ -335,3 +335,24 @@ def test_a_closing_is_not_silenced_while_its_opening_waits_to_be_sent(db, make_t
     alerts.evaluate(db, team, T0 + 80 * H)  # a plain `alerts` sees it close
     # the receiver must not get an opening without its closing
     assert [t["transition"] for t in alerts.pending(db, team)] == ["opened", "closed"]
+
+
+def voltages(db, animal, readings):
+    """Raw fix rows carrying the tag's main battery voltage, as a Lotek import stores them: {hours: volts}."""
+    from psycopg.types.json import Jsonb
+    for h, v in readings.items():
+        db.execute("insert into raw.record (source, kind, source_key, payload) values ('team', 'fix', %s, %s)",
+                   (f"{animal}:{h}", Jsonb({"row": {"extras": {"main_v": v}}})))
+    db.commit()
+
+
+@pytest.mark.db
+def test_a_battery_rule_reads_the_voltage_stored_with_each_fix(db, make_team):
+    team = make_team('\n[[alert]]\nid = "low"\nkind = "battery"\nbelow_v = 3.4\nanimals = ["LH-01"]\n')
+    seed(db, team, "LH-01", *[(h, -75.5, 35.5) for h in range(6)])
+    voltages(db, "LH-01", {0: 3.52, 1: 3.38, 2: 3.37, 3: 3.36, 4: 3.35})  # hour 5 carries no voltage
+    found = alerts.evaluate(db, team, LATER)
+    assert brief(found) == [("opened", "low", "LH-01", 1)]
+    row = stored(db)[0]
+    assert row["message"] == "LH-01: tag battery at 3.38 V, under 3.4 V for 3 readings in a row"
+    assert row["details"] == {"below_v": 3.4, "readings": 3, "volts": 3.38, "last_volts": 3.35}

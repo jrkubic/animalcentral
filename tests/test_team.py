@@ -290,7 +290,7 @@ def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
 
 
 @pytest.mark.parametrize("rule, message", [
-    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary)"),
+    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery)"),
     ('hours = 48', "alert 1: missing kind"),
     ('kind = "silence"', "alert 1 (silence-1): missing hours"),
     ('kind = "silence"\nhours = 0', "alert 1 (silence-1): hours must be a number above 0"),
@@ -306,11 +306,25 @@ def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
     ('kind = "silence"\nhours = 1\nanimals = ["LH-01"]\nspecies = ["Caretta caretta"]', "animals or species"),
     ('kind = "silence"\nhours = 1\nanimals = "LH-01"', "animals must be a list"),
     ('kind = "silence"\nhours = 1\nid = "a b"', "id 'a b' may only use"),
+    ('kind = "battery"', "alert 1 (battery-1): missing below_v"),
+    ('kind = "battery"\nbelow_v = 3.4\nreadings = 0', "readings must be a whole number of 1 or more"),
+    ('kind = "battery"\nbelow_v = 3.4\nreadings = 2.5', "readings must be a whole number of 1 or more"),
+    ('kind = "battery"\nbelow_v = 3.4\nhours = 2', "unknown setting hours (a battery rule takes below_v, readings"),
 ])
+
 def test_alert_validation_errors_are_clear(tmp_path, rule, message):
     with pytest.raises(TeamError) as exc:
         load_team(write(tmp_path, GOOD + "\n[[alert]]\n" + rule + "\n"))
     assert message in str(exc.value)
+
+
+def test_a_battery_rule_reads_its_threshold_and_defaults_to_three_readings(tmp_path):
+    rule = '[[alert]]\nkind = "battery"\nbelow_v = 3.4\n\n[[alert]]\nkind = "battery"\nbelow_v = 3\nreadings = 1\n'
+    first, second = load_team(write(tmp_path, GOOD + "\n" + rule)).alerts
+    assert (first.id, first.below_v, first.readings) == ("battery-1", 3.4, 3)
+    assert (second.below_v, second.readings) == (3.0, 1)
+    assert first.settings() == {"kind": "battery", "name": "battery-1", "severity": "warning", "below_v": 3.4,
+                                "readings": 3}
 
 
 def test_alert_ids_must_be_unique(tmp_path):

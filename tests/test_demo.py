@@ -117,7 +117,7 @@ def test_lh03_stays_within_200_m_for_six_days(demo_db):
 
 
 @pytest.mark.db
-def test_demo_alerts_are_exactly_the_three_scenarios(demo_db):
+def test_demo_alerts_are_exactly_the_four_scenarios(demo_db):
     db, _ = demo_db
     team = load_team(DEMO / "team.toml")
     found = alerts.rebuild(db, team, datetime(2026, 11, 13, tzinfo=UTC))
@@ -131,8 +131,9 @@ def test_demo_alerts_are_exactly_the_three_scenarios(demo_db):
     assert [(r["animal"], r["rule_id"], r["severity"], r["close_reason"]) for r in rows] == [
         ("LH-01", "kitty-hawk-wea", "warning", "left the area"),
         ("LH-02", "turtle-silence", "warning", "deployment ended"),
-        ("LH-03", "turtle-stationary", "critical", "moved more than 200 m")]
-    lh01, lh02, lh03 = rows
+        ("LH-03", "turtle-stationary", "critical", "moved more than 200 m"),
+        ("OS-02", "osprey-battery", "warning", None)]
+    lh01, lh02, lh03, os02 = rows
 
     def day(ts):
         return ts.astimezone(UTC).strftime("%d %b")
@@ -140,7 +141,8 @@ def test_demo_alerts_are_exactly_the_three_scenarios(demo_db):
     assert datetime(2024, 9, 16, tzinfo=UTC) <= lh02["opened_at"] <= datetime(2024, 9, 16, 6, 40, tzinfo=UTC)
     assert lh02["closed_at"] == datetime(2024, 11, 30, tzinfo=UTC)
     assert (day(lh03["opened_at"]), day(lh03["closed_at"])) == ("20 Aug", "27 Aug")
-    assert len(found) == 6 and not alerts.pending(db, team)  # history: nothing to send
+    assert day(os02["opened_at"]) == "05 Oct" and os02["closed_at"] is None  # the collar keeps fading
+    assert len(found) == 7 and not alerts.pending(db, team)  # history: nothing to send
     assert alerts.rebuild(db, team, datetime(2026, 11, 13, tzinfo=UTC)) and episodes() == rows  # deterministic
 
 

@@ -38,7 +38,9 @@ ALERT_SETTINGS = {
     "silence": {"hours": True},
     "geofence": {"area": True, "on": True, "area_name": False},
     "stationary": {"radius_m": True, "hours": True},
+    "battery": {"below_v": True, "readings": False},
 }
+BATTERY_READINGS = 3  # low readings in a row before a battery alert opens (and good ones before it closes)
 ALERT_COMMON = ("kind", "id", "name", "severity", "animals", "species")
 NOTIFY_SETTINGS = ("webhook_url", "webhook_url_env", "map_url")
 THINGSBOARD_SETTINGS = ("url", "api_key_env", "username_env", "password_env", "prune_after_days", "device_limit")
@@ -86,6 +88,8 @@ class AlertRule:
     on: str | None = None  # geofence: enter | exit
     area_wkt: str | None = None  # geofence: POLYGON or MULTIPOLYGON, lon/lat
     area_name: str | None = None
+    below_v: float | None = None  # battery: the main battery voltage an alert opens under
+    readings: int | None = None  # battery: readings in a row (BATTERY_READINGS by default)
 
     def applies(self, d: Deployment) -> bool:
         if self.animals:
@@ -97,7 +101,8 @@ class AlertRule:
         return {k: v for k, v in {
             "kind": self.kind, "name": self.name, "severity": self.severity, "animals": list(self.animals),
             "species": list(self.species), "hours": self.hours, "radius_m": self.radius_m, "on": self.on,
-            "area": self.area_wkt, "area_name": self.area_name}.items() if v not in (None, [])}
+            "area": self.area_wkt, "area_name": self.area_name, "below_v": self.below_v,
+            "readings": self.readings}.items() if v not in (None, [])}
 
 
 @dataclass
@@ -394,7 +399,13 @@ def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> Ale
         raise TeamError(f"{where}: give animals or species, not both")
     animals = _names(table, "animals", where, {d.animal for d in deployments}, "an animal")
     species = _names(table, "species", where, {d.species for d in deployments}, "the species of an animal")
-    rule: dict[str, Any] = {name: _positive(table, name, where) for name in ("hours", "radius_m") if name in settings}
+    rule: dict[str, Any] = {name: _positive(table, name, where) for name in ("hours", "radius_m", "below_v")
+                            if name in settings}
+    if kind == "battery":
+        readings = table.get("readings", BATTERY_READINGS)
+        if isinstance(readings, bool) or not isinstance(readings, int) or readings < 1:
+            raise TeamError(f"{where}: readings must be a whole number of 1 or more, got {readings!r}")
+        rule["readings"] = readings
     if kind == "geofence":
         if table["on"] not in ("enter", "exit"):
             raise TeamError(f'{where}: on must be "enter" or "exit", got {table["on"]!r}')

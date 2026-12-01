@@ -222,6 +222,7 @@ class Osprey:
     route: list[tuple[float, float]]
     crossings: tuple[int, ...]  # route legs over open water, flown through the night
     note: str = ""
+    battery_fades: datetime | None = None  # from then on the collar's main battery drops 0.03 V a day
 
 
 OSPREYS = [
@@ -236,7 +237,9 @@ OSPREYS = [
         (-79.20, 22.50), (-74.20, 20.00), (-73.00, 18.30), (-70.00, 11.80), (-66.00, 6.50), (-62.00, 3.50)],
         crossings=(5, 8),
         note="Leaves Lake Mattamuskeet on 19 September on a similar route, crosses from Haiti to the Paraguaná "
-             "peninsula and ends the season in the Roraima savannas of northern Brazil."),
+             "peninsula and ends the season in the Roraima savannas of northern Brazil. Its collar's main battery "
+             "fades from 1 October (the `osprey-battery` alert).",
+        battery_fades=at("2024-10-01 00:00")),
 ]
 LOTEK_START, LOTEK_END = at("2024-09-01 00:00"), at("2024-10-10 23:00")
 LOCAL_OFFSET = timedelta(hours=-5)  # the collars' [Local] column: a fixed device setting (EST)
@@ -244,6 +247,13 @@ LOCAL_OFFSET = timedelta(hours=-5)  # the collars' [Local] column: a fixed devic
 
 def _lotek_date(t: datetime) -> str:
     return f"{t.month}/{t.day}/{t.year} {t.hour}:{t.minute:02d}:{t.second:02d}"
+
+
+def fade(bird: Osprey, t: datetime) -> float:
+    """Volts the collar's main battery has lost by t (no random draw, so every other value stays as it was)."""
+    if bird.battery_fades is None or t < bird.battery_fades:
+        return 0.0
+    return 0.03 * (t - bird.battery_fades) / timedelta(days=1)
 
 
 def osprey_rows(rng: random.Random, bird: Osprey) -> list[list[str]]:
@@ -279,7 +289,7 @@ def osprey_rows(rng: random.Random, bird: Osprey) -> list[list[str]]:
                          "3D-V Fix" if validated else "3D Fix",
                          f"{rng.uniform(1.0, 3.0) if validated else rng.uniform(2.5, 6.5):.1f}",
                          f"{rng.uniform(14, 31) if flying else rng.uniform(22, 34):.0f}",
-                         f"{rng.uniform(3.48, 3.56):.2f}", "3.6"])
+                         f"{rng.uniform(3.48, 3.56) - fade(bird, fix_at):.2f}", "3.6"])
         t += timedelta(hours=1)
     return rows
 
@@ -470,9 +480,9 @@ def _toml_time(t: datetime) -> str:
     return t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-# Alert rules that catch the three turtle scenarios and nothing else (tests/test_demo.py checks the exact set). All
-# three are for the turtles: the shark's and seal's tags report too rarely for a 48 h silence rule, and the shark
-# swims past the wind energy area.
+# Alert rules that catch the four scenarios and nothing else (tests/test_demo.py checks the exact set): three for
+# the turtles (the shark's and seal's tags report too rarely for a 48 h silence rule, and the shark swims past the
+# wind energy area) and OS-02's fading collar battery (only Lotek collars report a voltage).
 ALERTS = [
     {"id": "kitty-hawk-wea", "kind": "geofence", "name": "Turtle in the Kitty Hawk wind energy area",
      "area": WEA_FILE, "area_name": "Kitty Hawk WEA (approximate)", "on": "enter", "species": ["Caretta caretta"]},
@@ -480,6 +490,8 @@ ALERTS = [
      "species": ["Caretta caretta"]},
     {"id": "turtle-stationary", "kind": "stationary", "name": "Turtle stationary: possible mortality or shed tag",
      "radius_m": 200, "hours": 72, "severity": "critical", "species": ["Caretta caretta"]},
+    {"id": "osprey-battery", "kind": "battery", "name": "Osprey collar battery low", "below_v": 3.4,
+     "species": ["Pandion haliaetus"]},
 ]
 
 
@@ -573,21 +585,25 @@ demo, not the official lease boundary**):
 
 ## Alerts
 
-`team.toml` has three `[[alert]]` rules, all for the turtles. `animalcentral alerts demo/team.toml --rebuild` finds
-exactly these episodes (`tests/test_demo.py` checks the set), and the map shows them in its Alerts panel:
+`team.toml` has four `[[alert]]` rules: three for the turtles and one for the ospreys' collar batteries.
+`animalcentral alerts demo/team.toml --rebuild` finds exactly these episodes (`tests/test_demo.py` checks the set),
+and the map shows them in its Alerts panel:
 
 | Animal | Rule | Opens | Closes |
 |---|---|---|---|
 | LH-01 | `kitty-hawk-wea`: geofence, enter (warning) | 12 Aug 2024, first fix inside | 18 Aug, first fix outside |
 | LH-02 | `turtle-silence`: 48 h (warning) | 16 Sep, 48 h after the last fix (14 Sep) | 30 Nov, deployment ends |
 | LH-03 | `turtle-stationary`: 200 m, 72 h (critical) | 20 Aug, first fix of the still spell | 27 Aug, moved 200+ m |
+| OS-02 | `osprey-battery`: under 3.4 V, 3 readings (warning) | 5 Oct, first of 3 low readings in a row | still open |
 
 Nothing else fires. The shark's and the seal's tags report too rarely for a 48 h silence rule, and the shark swims
-through the wind energy area, so the rules are restricted to `species = ["Caretta caretta"]`. The silence rule counts
+through the wind energy area, so those rules are restricted to `species = ["Caretta caretta"]`. The battery rule reads
+the Lotek collars' `Main [V]` column: OS-01's stays between 3.48 and 3.56 V. The silence rule counts
 the turtles' QC-flagged class B and Z fixes (a poor position still shows that the tag transmits); the geofence and
 stationary rules ignore them. `[notify]` has a commented-out `webhook_url`: set it to receive each alert opening and
 closing as JSON from `watch` or `alerts --notify`. The commented-out `[thingsboard]` table pushes the seven tags to
-ThingsBoard as devices, with their fixes as telemetry; every demo alert has closed by now, so it raises no alarms.
+ThingsBoard as devices, with their fixes as telemetry (and the ospreys' battery voltage), and raises OS-02's
+battery alert as an alarm.
 
 ## Ospreys (*Pandion haliaetus*), Lotek GPS collars, September-October 2024
 

@@ -6,15 +6,17 @@ push() makes ThingsBoard match the database, so running it twice changes nothing
 by the next. Every write is idempotent for that reason, and the shared Http client may retry it:
 
 - Devices: one per deployment, named "<animal> (<tag>)" (plus the deployment date when the team deploys one tag on
-  one animal twice), of type animal-tag, with the study, species, vendor and deployment window as server attributes.
+  one animal twice), of type animal-tag, labelled "<animal>, <species>", with the study, species, vendor and
+  deployment window as server attributes.
   A device carries its study and deployment in additionalInfo. A device of the same name is taken over only when
   it is the team's own for a deployment the file no longer has (a corrected deploy_on); any other is never touched.
 - Telemetry: each fix is posted through the device HTTP API (POST /api/v1/<token>/telemetry, so the device profile's
-  rule chain sees it, as it would a tag's own upload) as latitude, longitude, sensor_type, loc_quality, loc_error_m
-  and qc_flags at the fix time. ops.sink_event remembers each fix as posted: a fix is posted again only when it
-  changes (new QC flags, a re-import), one that is gone is deleted from ThingsBoard, and a device made anew (a new or
-  reset ThingsBoard) gets its whole history. ThingsBoard keys telemetry by time, so of two fixes of one deployment at
-  the same millisecond (Lotek keeps both) it holds the one posted last.
+  rule chain sees it, as it would a tag's own upload) as latitude, longitude, sensor_type, loc_quality, loc_error_m,
+  qc_flags and battery_v (where the vendor reports it: Lotek) at the fix time. ops.sink_event remembers each fix as
+  posted: a fix is posted again only when it changes (new QC flags, a re-import), one that is gone is deleted from
+  ThingsBoard, and a device made anew (a new or reset ThingsBoard) gets its whole history. ThingsBoard keys
+  telemetry by time, so of two fixes of one deployment at the same millisecond (Lotek keeps both) it holds the one
+  posted last.
 - Alarms: one active alarm per open alert, of type = the rule's name (alarm_types), updated in place when the alert
   changes and cleared once it closes. ThingsBoard mirrors the alerts open at each push: one that opened and closed
   between two pushes reaches the log and the webhook but not ThingsBoard, and an alarm cleared by hand in
@@ -47,19 +49,21 @@ log = logging.getLogger(__name__)
 DEVICE_TYPE = "animal-tag"
 MARK = "animalcentral"  # the additionalInfo key and the alarm details' `source` that tell our devices and alarms apart
 SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INDETERMINATE"}
-KEYS = ("latitude", "longitude", "sensor_type", "loc_quality", "loc_error_m", "qc_flags")
+KEYS = ("latitude", "longitude", "sensor_type", "loc_quality", "loc_error_m", "qc_flags", "battery_v")
 BATCH = 500  # fixes per telemetry POST, about 60 kB
 PAGE = 100
 WARN_AT = 0.9  # of device_limit
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # What a fix looks like to ThingsBoard; a change to any of it posts the fix again. The time as epoch seconds, so the
 # digest does not depend on the session's TimeZone or DateStyle.
+VOLTS = "(r.payload #>> '{row,extras,main_v}')::float8"  # the tag's main battery voltage (Lotek), from the raw row
 DIGEST = ("md5(concat_ws('|', extract(epoch from e.ts), ST_X(e.geom), ST_Y(e.geom), e.sensor_type, e.loc_quality, "
-          "e.loc_error_m, array_to_string(e.qc_flags, ',')))")
+          f"e.loc_error_m, array_to_string(e.qc_flags, ','), {VOLTS}))")
 TO_POST_SQL = f"""
 select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type, e.loc_quality,
-       e.loc_error_m, e.qc_flags, {DIGEST} as digest
+       e.loc_error_m, e.qc_flags, {VOLTS} as volts, {DIGEST} as digest
 from canonical.event e
+left join raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id
 left join ops.sink_event s  -- as posted to this deployment's device: a fix moved to another one is posted there
   on s.sink = %(sink)s and s.event_uid = e.uid and s.deployment_uid = e.deployment_uid
 where e.study_uid = %(study)s and e.sensor_type not in ('acoustic', 'deployment')
@@ -108,6 +112,12 @@ def device_names(team: Team) -> dict[str, str]:
             else f"{d.animal} ({d.tag}, {d.deploy_on:%Y-%m-%d})" for d in team.deployments}
 
 
+def label(d: Deployment) -> str:
+    """The device label, which ThingsBoard shows in place of the name in widgets (an alarm's originator): the animal
+    and its species."""
+    return f"{d.animal}, {d.species}"
+
+
 def attributes(team: Team, d: Deployment) -> dict[str, Any]:
     """The device's server attributes. An open deployment has deploy_off "" (ThingsBoard keeps no null)."""
     return {"study": team.id, "study_title": team.study["title"], "animal": d.animal, "species": d.species,
@@ -121,6 +131,8 @@ def telemetry(row: dict[str, Any]) -> dict[str, Any]:
               "loc_quality": row["loc_quality"] or "", "qc_flags": ",".join(row["qc_flags"])}
     if row["loc_error_m"] is not None:
         values["loc_error_m"] = row["loc_error_m"]
+    if row.get("volts") is not None:
+        values["battery_v"] = row["volts"]
     return {"ts": ms(row["ts"]), "values": values}
 
 
@@ -287,14 +299,14 @@ def _device(tb: Client, team: Team, d: Deployment, uid: str, name: str, found: d
     if found is None:
         info = {"description": f"{team.study['title']}: {d.animal}, {d.species}", MARK: mark}
         try:
-            return tb.save_device({"name": name, "type": DEVICE_TYPE, "label": d.species,
+            return tb.save_device({"name": name, "type": DEVICE_TYPE, "label": label(d),
                                    "additionalInfo": info}), "new"
         except ThingsBoardError:  # a retried create that had gone through: the device is there now
             if (again := tb.device_by_name(name)) is None or _ours(again) != mark:
                 raise
             found, fresh = again, "new"
-    if (found["name"], found.get("label"), found.get("type")) != (name, d.species, DEVICE_TYPE):
-        found = tb.save_device({**found, "name": name, "label": d.species, "type": DEVICE_TYPE})
+    if (found["name"], found.get("label"), found.get("type")) != (name, label(d), DEVICE_TYPE):
+        found = tb.save_device({**found, "name": name, "label": label(d), "type": DEVICE_TYPE})
     return found, fresh
 
 

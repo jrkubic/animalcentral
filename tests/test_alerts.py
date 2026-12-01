@@ -165,3 +165,45 @@ def test_episodes_are_deterministic_whatever_the_fix_order():
 def test_haversine_is_geodesic_on_the_sphere():
     assert haversine_m((LON, LAT), move_m(LON, LAT, 200, 0)) == pytest.approx(200, abs=0.01)
     assert haversine_m((0, 0), (1, 0)) == pytest.approx(111_195, rel=1e-4)
+
+
+# --- battery -----------------------------------------------------------------------------------------------------
+
+LOW = AlertRule("low", "battery", "low", "warning", below_v=3.4, readings=3)
+
+
+def reading(hours, volts, flagged=False):
+    return Fix(f"v{hours}", T0 + hours * H, LON, LAT, flagged=flagged, volts=volts)
+
+
+def test_battery_opens_at_the_first_of_three_low_readings_and_closes_at_the_first_of_three_good():
+    volts = [3.52, 3.38, 3.36, 3.35, 3.33, 3.45, 3.47, 3.46, 3.48]
+    found = episodes(LOW, OPEN_DEP, [reading(h, v) for h, v in enumerate(volts)], LATER)
+    assert spans(found) == [(1, 5, "battery back above 3.4 V")]
+    assert found[0].details == {"below_v": 3.4, "readings": 3, "volts": 3.38, "last_volts": 3.33}
+
+
+def test_battery_needs_low_readings_in_a_row():
+    volts = [3.38, 3.36, 3.45, 3.38, 3.37, 3.5]  # never three low in a row
+    assert episodes(LOW, OPEN_DEP, [reading(h, v) for h, v in enumerate(volts)], LATER) == []
+
+
+def test_battery_stays_open_through_a_single_good_reading_and_at_now():
+    volts = [3.3, 3.3, 3.3, 3.5, 3.3, 3.29]
+    found = episodes(LOW, OPEN_DEP, [reading(h, v) for h, v in enumerate(volts)], LATER)
+    assert spans(found) == [(0, None, None)] and found[0].details["last_volts"] == 3.29
+
+
+def test_battery_counts_flagged_fixes_skips_fixes_without_a_voltage_and_ends_with_the_deployment():
+    fixes = [reading(0, 3.3, flagged=True), reading(1, None), reading(2, 3.3), fix(3), reading(4, 3.2, flagged=True)]
+    assert spans(episodes(LOW, DEP, fixes, LATER)) == [(0, 29 * 24, "deployment ended")]
+
+
+def test_battery_threshold_is_exclusive_and_one_reading_can_be_enough():
+    one = AlertRule("low", "battery", "low", "warning", below_v=3.4, readings=1)
+    assert episodes(one, OPEN_DEP, [reading(0, 3.4)], LATER) == []
+    assert spans(episodes(one, OPEN_DEP, [reading(0, 3.39)], LATER)) == [(0, None, None)]
+
+
+def test_tags_without_voltages_never_open_a_battery_alert():
+    assert episodes(LOW, OPEN_DEP, [fix(h) for h in range(10)], LATER) == []
