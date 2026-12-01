@@ -1,0 +1,1845 @@
+{
+  "title": "Wildlife Monitoring & Tracking Center",
+  "configuration": {
+    "description": "",
+    "widgets": {
+      "092c8692-510a-4342-9534-9313fe1d709f": {
+        "id": "092c8692-510a-4342-9534-9313fe1d709f",
+        "type": "latest",
+        "typeFullFqn": "system.map",
+        "config": {
+          "title": "All Wildlife Telemetry Map",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [],
+          "enableFullscreen": false,
+          "settings": {
+            "mapType": "geoMap",
+            "layers": [
+              {
+                "label": "{i18n:widgets.maps.layer.hybrid}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery",
+                "referenceLayer": "openstreetmap_hybrid"
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.roadmap}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldStreetMap",
+                "referenceLayer": null
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.satellite}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery"
+              }
+            ],
+            "markers": [
+              {
+                "dsType": "entity",
+                "dsEntityAliasId": "f625ddc9-488c-417d-bf3a-9a56a15507ff",
+                "xKey": {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "latitude",
+                  "settings": {}
+                },
+                "yKey": {
+                  "name": "longitude",
+                  "type": "timeseries",
+                  "label": "longitude",
+                  "settings": {}
+                },
+                "markerType": "icon",
+                "markerIcon": {
+                  "icon": "place"
+                },
+                "click": {
+                  "type": "openDashboardState",
+                  "targetDashboardStateId": "animal_details",
+                  "setEntityId": true,
+                  "openInSeparateDialog": false,
+                  "openInPopover": false
+                },
+                "label": {
+                  "show": false
+                },
+                "additionalDataKeys": [
+                  {
+                    "name": "latitude",
+                    "type": "timeseries",
+                    "label": "latitude",
+                    "settings": {}
+                  },
+                  {
+                    "name": "longitude",
+                    "type": "timeseries",
+                    "label": "longitude",
+                    "settings": {}
+                  },
+                  {
+                    "name": "sensor_type",
+                    "type": "timeseries",
+                    "label": "sensor_type",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_quality",
+                    "type": "timeseries",
+                    "label": "loc_quality",
+                    "settings": {}
+                  },
+                  {
+                    "name": "battery_v",
+                    "type": "timeseries",
+                    "label": "battery_v",
+                    "settings": {}
+                  },
+                  {
+                    "name": "qc_flags",
+                    "type": "timeseries",
+                    "label": "qc_flags",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_error_m",
+                    "type": "timeseries",
+                    "label": "loc_error_m",
+                    "settings": {}
+                  }
+                ],
+                "markerClustering": {
+                  "enable": true
+                },
+                "tooltip": {
+                  "show": true,
+                  "type": "pattern",
+                  "pattern": "<b>${entityName}</b> (${entityLabel})<br/>Fix: ${latitude}, ${longitude}<br/>Sensor: ${sensor_type} | Class: ${loc_quality}<br/>Battery: ${battery_v} V<br/>QC: ${qc_flags}<br/>Error: ${loc_error_m} m",
+                  "trigger": "hover"
+                }
+              }
+            ],
+            "polygons": [],
+            "circles": [],
+            "mapActionButtons": [],
+            "fitMapBounds": true
+          },
+          "enableDataExport": false
+        },
+        "sizeX": 14,
+        "sizeY": 10
+      },
+      "77270673-7b06-4436-b490-38151da05eb7": {
+        "id": "77270673-7b06-4436-b490-38151da05eb7",
+        "type": "latest",
+        "typeFullFqn": "system.cards.entities_table",
+        "config": {
+          "title": "Tracked Wild Animals",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "f625ddc9-488c-417d-bf3a-9a56a15507ff",
+              "dataKeys": [
+                {
+                  "name": "name",
+                  "type": "entityField",
+                  "label": "Subject Tag",
+                  "color": "#2196f3",
+                  "settings": {
+                    "columnWidth": "130px"
+                  }
+                },
+                {
+                  "name": "species",
+                  "type": "attribute",
+                  "label": "Species",
+                  "color": "#4caf50",
+                  "settings": {
+                    "columnWidth": "160px"
+                  }
+                },
+                {
+                  "name": "vendor",
+                  "type": "attribute",
+                  "label": "Vendor",
+                  "color": "#f44336",
+                  "settings": {
+                    "columnWidth": "75px"
+                  }
+                },
+                {
+                  "name": "sensor_type",
+                  "type": "timeseries",
+                  "label": "Sensor",
+                  "color": "#ffc107",
+                  "settings": {
+                    "columnWidth": "75px"
+                  }
+                },
+                {
+                  "name": "loc_quality",
+                  "type": "timeseries",
+                  "label": "Argos Class",
+                  "color": "#9c27b0",
+                  "settings": {
+                    "columnWidth": "85px"
+                  }
+                },
+                {
+                  "name": "battery_v",
+                  "type": "timeseries",
+                  "label": "Battery",
+                  "color": "#00bcd4",
+                  "settings": {
+                    "columnWidth": "80px",
+                    "tbAiAlign": "right"
+                  },
+                  "units": "V",
+                  "decimals": 2
+                },
+                {
+                  "name": "loc_error_m",
+                  "type": "timeseries",
+                  "label": "Error (m)",
+                  "color": "#9c27b0",
+                  "settings": {
+                    "columnWidth": "80px",
+                    "tbAiAlign": "right"
+                  },
+                  "decimals": 0
+                },
+                {
+                  "name": "qc_flags",
+                  "type": "timeseries",
+                  "label": "QC Flags",
+                  "color": "#3f51b5",
+                  "settings": {
+                    "columnWidth": "85px"
+                  }
+                },
+                {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "Last fix",
+                  "color": "#00bcd4",
+                  "usePostProcessing": true,
+                  "postFuncBody": "return time;",
+                  "settings": {
+                    "useCellContentFunction": true,
+                    "columnWidth": "100px",
+                    "cellContentFunction": "const t = Number(value); if (!t) { return '—'; }\nconst h = (Date.now() - t) / 3600000; const on = h < 48; const c = on ? '#2E7D32' : '#D12730';\nconst age = h < 1 ? 'under 1 h' : (h < 48 ? Math.round(h) + ' h ago' : Math.round(h / 24) + ' d ago');\nreturn `<span title=\"${new Date(t).toISOString()}\" style=\"padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; color: ${c}; background: color-mix(in srgb, ${c} 14%, transparent);\">${age}</span>`;"
+                  }
+                }
+              ]
+            }
+          ],
+          "enableFullscreen": false,
+          "settings": {
+            "enableSearch": true,
+            "displayPagination": true,
+            "defaultPageSize": 10,
+            "displayEntityName": false,
+            "displayEntityLabel": false,
+            "displayEntityType": false,
+            "defaultSortOrder": "Subject Tag"
+          },
+          "actions": {
+            "rowClick": [
+              {
+                "id": "7f15b66d-73fd-4cd2-9701-da5c2ddefe83",
+                "name": "Open details",
+                "icon": "open_in_new",
+                "type": "openDashboardState",
+                "targetDashboardStateId": "animal_details",
+                "setEntityId": true
+              }
+            ]
+          },
+          "widgetCss": "/* tb-ai-align:start */\n.mat-mdc-cell.mat-column-def5 { text-align: right; }\n.mat-mdc-header-cell.mat-column-def5 .mat-sort-header-container { flex-direction: row-reverse; }\n.mat-mdc-cell.mat-column-def6 { text-align: right; }\n.mat-mdc-header-cell.mat-column-def6 .mat-sort-header-container { flex-direction: row-reverse; }\n/* tb-ai-align:end */",
+          "enableDataExport": true
+        },
+        "sizeX": 10,
+        "sizeY": 10
+      },
+      "57bae58c-266c-49e2-b8ae-3dfe67853fac": {
+        "id": "57bae58c-266c-49e2-b8ae-3dfe67853fac",
+        "type": "latest",
+        "typeFullFqn": "system.map",
+        "config": {
+          "title": "Marine Wildlife Map",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [],
+          "enableFullscreen": false,
+          "settings": {
+            "mapType": "geoMap",
+            "layers": [
+              {
+                "label": "{i18n:widgets.maps.layer.hybrid}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery",
+                "referenceLayer": "openstreetmap_hybrid"
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.roadmap}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldStreetMap",
+                "referenceLayer": null
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.satellite}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery"
+              }
+            ],
+            "markers": [
+              {
+                "dsType": "entity",
+                "dsEntityAliasId": "460a907e-930a-44ba-9882-84a68a8156d4",
+                "xKey": {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "latitude",
+                  "settings": {}
+                },
+                "yKey": {
+                  "name": "longitude",
+                  "type": "timeseries",
+                  "label": "longitude",
+                  "settings": {}
+                },
+                "markerType": "icon",
+                "markerIcon": {
+                  "icon": "place",
+                  "color": {
+                    "type": "constant",
+                    "color": "#0288D1"
+                  }
+                },
+                "click": {
+                  "type": "openDashboardState",
+                  "targetDashboardStateId": "animal_details",
+                  "setEntityId": true,
+                  "openInSeparateDialog": false,
+                  "openInPopover": false
+                },
+                "label": {
+                  "show": false
+                },
+                "additionalDataKeys": [
+                  {
+                    "name": "sensor_type",
+                    "type": "timeseries",
+                    "label": "sensor_type",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_quality",
+                    "type": "timeseries",
+                    "label": "loc_quality",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_error_m",
+                    "type": "timeseries",
+                    "label": "loc_error_m",
+                    "settings": {}
+                  }
+                ],
+                "markerClustering": {
+                  "enable": true
+                },
+                "tooltip": {
+                  "show": true,
+                  "type": "pattern",
+                  "pattern": "<b>${entityName}</b> (${entityLabel})<br/>Sensor: ${sensor_type}<br/>Quality: ${loc_quality}<br/>Error: ${loc_error_m} m",
+                  "trigger": "hover"
+                },
+                "dsFilterId": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a01"
+              }
+            ],
+            "polygons": [],
+            "circles": [],
+            "mapActionButtons": [],
+            "fitMapBounds": true
+          },
+          "enableDataExport": false
+        },
+        "sizeX": 14,
+        "sizeY": 10
+      },
+      "f4935c69-773c-4669-af37-3d42e5bf5c37": {
+        "id": "f4935c69-773c-4669-af37-3d42e5bf5c37",
+        "type": "latest",
+        "typeFullFqn": "system.cards.entities_table",
+        "config": {
+          "title": "Marine Tracking Subjects (Seals, Sharks, Turtles)",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "460a907e-930a-44ba-9882-84a68a8156d4",
+              "dataKeys": [
+                {
+                  "name": "name",
+                  "type": "entityField",
+                  "label": "Marine Subject",
+                  "color": "#2196f3",
+                  "settings": {
+                    "columnWidth": "140px"
+                  }
+                },
+                {
+                  "name": "species",
+                  "type": "attribute",
+                  "label": "Species",
+                  "color": "#4caf50",
+                  "settings": {
+                    "columnWidth": "160px"
+                  }
+                },
+                {
+                  "name": "animal",
+                  "type": "attribute",
+                  "label": "Animal ID",
+                  "color": "#f44336",
+                  "settings": {
+                    "columnWidth": "90px"
+                  }
+                },
+                {
+                  "name": "sensor_type",
+                  "type": "timeseries",
+                  "label": "Sensor",
+                  "color": "#ffc107",
+                  "settings": {
+                    "columnWidth": "80px"
+                  }
+                },
+                {
+                  "name": "loc_error_m",
+                  "type": "timeseries",
+                  "label": "Error (m)",
+                  "color": "#9c27b0",
+                  "settings": {
+                    "columnWidth": "85px",
+                    "tbAiAlign": "right"
+                  },
+                  "decimals": 0
+                },
+                {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "Last fix",
+                  "color": "#00bcd4",
+                  "usePostProcessing": true,
+                  "postFuncBody": "return time;",
+                  "settings": {
+                    "useCellContentFunction": true,
+                    "columnWidth": "100px",
+                    "cellContentFunction": "const t = Number(value); if (!t) { return '—'; }\nconst h = (Date.now() - t) / 3600000; const on = h < 48; const c = on ? '#2E7D32' : '#D12730';\nconst age = h < 1 ? 'under 1 h' : (h < 48 ? Math.round(h) + ' h ago' : Math.round(h / 24) + ' d ago');\nreturn `<span title=\"${new Date(t).toISOString()}\" style=\"padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; color: ${c}; background: color-mix(in srgb, ${c} 14%, transparent);\">${age}</span>`;"
+                  }
+                }
+              ],
+              "filterId": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a01"
+            }
+          ],
+          "enableFullscreen": false,
+          "settings": {
+            "enableSearch": true,
+            "displayPagination": true,
+            "defaultPageSize": 10,
+            "displayEntityName": false,
+            "displayEntityLabel": false,
+            "displayEntityType": false,
+            "defaultSortOrder": "Marine Subject"
+          },
+          "actions": {
+            "rowClick": [
+              {
+                "id": "f9f0ca44-ab65-4d95-b954-d295bfe5cd4a",
+                "name": "Open details",
+                "icon": "open_in_new",
+                "type": "openDashboardState",
+                "targetDashboardStateId": "animal_details",
+                "setEntityId": true
+              }
+            ]
+          },
+          "widgetCss": "/* tb-ai-align:start */\n.mat-mdc-cell.mat-column-def4 { text-align: right; }\n.mat-mdc-header-cell.mat-column-def4 .mat-sort-header-container { flex-direction: row-reverse; }\n/* tb-ai-align:end */",
+          "enableDataExport": true
+        },
+        "sizeX": 10,
+        "sizeY": 10
+      },
+      "a65d2273-97ec-4a60-a17e-c194587c426b": {
+        "id": "a65d2273-97ec-4a60-a17e-c194587c426b",
+        "type": "latest",
+        "typeFullFqn": "system.map",
+        "config": {
+          "title": "Land & Avian Wildlife Map",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [],
+          "enableFullscreen": false,
+          "settings": {
+            "mapType": "geoMap",
+            "layers": [
+              {
+                "label": "{i18n:widgets.maps.layer.hybrid}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery",
+                "referenceLayer": "openstreetmap_hybrid"
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.roadmap}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldStreetMap",
+                "referenceLayer": null
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.satellite}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery"
+              }
+            ],
+            "markers": [
+              {
+                "dsType": "entity",
+                "dsEntityAliasId": "c1d1d9c7-3776-4941-bb49-4fe07a33bad0",
+                "xKey": {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "latitude",
+                  "settings": {}
+                },
+                "yKey": {
+                  "name": "longitude",
+                  "type": "timeseries",
+                  "label": "longitude",
+                  "settings": {}
+                },
+                "markerType": "icon",
+                "markerIcon": {
+                  "icon": "place",
+                  "color": {
+                    "type": "constant",
+                    "color": "#2E7D32"
+                  }
+                },
+                "click": {
+                  "type": "openDashboardState",
+                  "targetDashboardStateId": "animal_details",
+                  "setEntityId": true,
+                  "openInSeparateDialog": false,
+                  "openInPopover": false
+                },
+                "label": {
+                  "show": false
+                },
+                "additionalDataKeys": [
+                  {
+                    "name": "sensor_type",
+                    "type": "timeseries",
+                    "label": "sensor_type",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_quality",
+                    "type": "timeseries",
+                    "label": "loc_quality",
+                    "settings": {}
+                  },
+                  {
+                    "name": "loc_error_m",
+                    "type": "timeseries",
+                    "label": "loc_error_m",
+                    "settings": {}
+                  }
+                ],
+                "markerClustering": {
+                  "enable": true
+                },
+                "tooltip": {
+                  "show": true,
+                  "type": "pattern",
+                  "pattern": "<b>${entityName}</b> (${entityLabel})<br/>Sensor: ${sensor_type}<br/>Quality: ${loc_quality}<br/>Error: ${loc_error_m} m",
+                  "trigger": "hover"
+                },
+                "dsFilterId": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a02"
+              }
+            ],
+            "polygons": [],
+            "circles": [],
+            "mapActionButtons": [],
+            "fitMapBounds": true
+          },
+          "enableDataExport": false
+        },
+        "sizeX": 14,
+        "sizeY": 10
+      },
+      "1dc48a95-4b5c-4784-b055-a3c14c58eb63": {
+        "id": "1dc48a95-4b5c-4784-b055-a3c14c58eb63",
+        "type": "latest",
+        "typeFullFqn": "system.cards.entities_table",
+        "config": {
+          "title": "Terrestrial & Avian Tracking Subjects (Ospreys)",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "c1d1d9c7-3776-4941-bb49-4fe07a33bad0",
+              "dataKeys": [
+                {
+                  "name": "name",
+                  "type": "entityField",
+                  "label": "Avian Subject",
+                  "color": "#2196f3",
+                  "settings": {
+                    "columnWidth": "140px"
+                  }
+                },
+                {
+                  "name": "species",
+                  "type": "attribute",
+                  "label": "Species",
+                  "color": "#4caf50",
+                  "settings": {
+                    "columnWidth": "160px"
+                  }
+                },
+                {
+                  "name": "animal",
+                  "type": "attribute",
+                  "label": "Animal ID",
+                  "color": "#f44336",
+                  "settings": {
+                    "columnWidth": "90px"
+                  }
+                },
+                {
+                  "name": "sensor_type",
+                  "type": "timeseries",
+                  "label": "Sensor",
+                  "color": "#ffc107",
+                  "settings": {
+                    "columnWidth": "80px"
+                  }
+                },
+                {
+                  "name": "loc_error_m",
+                  "type": "timeseries",
+                  "label": "Error (m)",
+                  "color": "#9c27b0",
+                  "settings": {
+                    "columnWidth": "85px",
+                    "tbAiAlign": "right"
+                  },
+                  "decimals": 0
+                },
+                {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "Last fix",
+                  "color": "#00bcd4",
+                  "usePostProcessing": true,
+                  "postFuncBody": "return time;",
+                  "settings": {
+                    "useCellContentFunction": true,
+                    "columnWidth": "100px",
+                    "cellContentFunction": "const t = Number(value); if (!t) { return '—'; }\nconst h = (Date.now() - t) / 3600000; const on = h < 48; const c = on ? '#2E7D32' : '#D12730';\nconst age = h < 1 ? 'under 1 h' : (h < 48 ? Math.round(h) + ' h ago' : Math.round(h / 24) + ' d ago');\nreturn `<span title=\"${new Date(t).toISOString()}\" style=\"padding: 4px 10px; border-radius: 6px; font-size: 13px; font-weight: 500; color: ${c}; background: color-mix(in srgb, ${c} 14%, transparent);\">${age}</span>`;"
+                  }
+                }
+              ],
+              "filterId": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a02"
+            }
+          ],
+          "enableFullscreen": false,
+          "settings": {
+            "enableSearch": true,
+            "displayPagination": true,
+            "defaultPageSize": 10,
+            "displayEntityName": false,
+            "displayEntityLabel": false,
+            "displayEntityType": false,
+            "defaultSortOrder": "Avian Subject"
+          },
+          "actions": {
+            "rowClick": [
+              {
+                "id": "86e6b52e-1acc-4785-a91f-3cc208cbe416",
+                "name": "Open details",
+                "icon": "open_in_new",
+                "type": "openDashboardState",
+                "targetDashboardStateId": "animal_details",
+                "setEntityId": true
+              }
+            ]
+          },
+          "widgetCss": "/* tb-ai-align:start */\n.mat-mdc-cell.mat-column-def4 { text-align: right; }\n.mat-mdc-header-cell.mat-column-def4 .mat-sort-header-container { flex-direction: row-reverse; }\n/* tb-ai-align:end */",
+          "enableDataExport": true
+        },
+        "sizeX": 10,
+        "sizeY": 10
+      },
+      "d7c3e792-474c-4f42-8fb8-bf88fa173fec": {
+        "id": "d7c3e792-474c-4f42-8fb8-bf88fa173fec",
+        "type": "timeseries",
+        "typeFullFqn": "system.trip_map",
+        "config": {
+          "title": "Historical Movement Trajectory & Route Replay",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [],
+          "enableFullscreen": true,
+          "useDashboardTimewindow": false,
+          "displayTimewindow": true,
+          "timewindow": {
+            "selectedTab": 0,
+            "realtime": {
+              "interval": 86400000,
+              "timewindowMs": 31536000000,
+              "advancedParams": {
+                "lastAggIntervalsConfig": {
+                  "2592000000": {
+                    "defaultAggInterval": 7200000
+                  },
+                  "7776000000": {
+                    "defaultAggInterval": 21600000
+                  },
+                  "31536000000": {
+                    "defaultAggInterval": 86400000
+                  }
+                }
+              },
+              "realtimeType": 0
+            },
+            "aggregation": {
+              "type": "NONE",
+              "limit": 25000
+            }
+          },
+          "settings": {
+            "mapType": "geoMap",
+            "layers": [
+              {
+                "label": "{i18n:widgets.maps.layer.hybrid}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery",
+                "referenceLayer": "openstreetmap_hybrid"
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.roadmap}",
+                "provider": "openfreemap",
+                "layerType": "bright"
+              },
+              {
+                "label": "{i18n:widgets.maps.layer.satellite}",
+                "provider": "openstreet",
+                "layerType": "Esri.WorldImagery"
+              }
+            ],
+            "trips": [
+              {
+                "dsType": "entity",
+                "dsEntityAliasId": "8f6fb990-2dda-4a0f-94a9-b98ed019546f",
+                "xKey": {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "latitude",
+                  "color": "#307FE5",
+                  "settings": {}
+                },
+                "yKey": {
+                  "name": "longitude",
+                  "type": "timeseries",
+                  "label": "longitude",
+                  "color": "#307FE5",
+                  "settings": {}
+                },
+                "markerType": "icon",
+                "pathStrokeColor": {
+                  "type": "constant",
+                  "color": "#F5DD00"
+                },
+                "pointColor": {
+                  "type": "constant",
+                  "color": "#F5DD00"
+                },
+                "markerIcon": {
+                  "color": {
+                    "type": "constant",
+                    "color": "#F5DD00"
+                  }
+                },
+                "pathDecoratorSymbolColor": "#F5DD00",
+                "showPoints": true,
+                "usePathDecorator": true,
+                "pathDecoratorSymbol": "arrowHead",
+                "tooltip": {
+                  "show": true,
+                  "trigger": "click",
+                  "type": "pattern",
+                  "pattern": "<b>${entityName}</b><br/>${minTime} – ${maxTime}<br/>Fix: ${latitude}, ${longitude}<br/>Argos Class: ${loc_quality}<br/>Battery: ${battery_v} V<br/>QC: ${qc_flags}"
+                },
+                "pointTooltip": {
+                  "show": true,
+                  "trigger": "click",
+                  "type": "pattern",
+                  "pattern": "<b>${entityName}</b><br/>${minTime} – ${maxTime}<br/>Fix: ${latitude}, ${longitude}<br/>Argos Class: ${loc_quality}<br/>Battery: ${battery_v} V<br/>QC: ${qc_flags}"
+                },
+                "additionalDataKeys": [
+                  {
+                    "name": "loc_quality",
+                    "type": "timeseries",
+                    "label": "loc_quality",
+                    "color": "#2196f3",
+                    "settings": {}
+                  },
+                  {
+                    "name": "battery_v",
+                    "type": "timeseries",
+                    "label": "battery_v",
+                    "color": "#2196f3",
+                    "settings": {}
+                  },
+                  {
+                    "name": "qc_flags",
+                    "type": "timeseries",
+                    "label": "qc_flags",
+                    "color": "#2196f3",
+                    "settings": {}
+                  }
+                ]
+              }
+            ],
+            "markers": [],
+            "polygons": [],
+            "circles": [],
+            "tripTimeline": {
+              "showTimelineControl": true,
+              "timeStep": 1000,
+              "speedOptions": [
+                1,
+                5,
+                10,
+                15,
+                25
+              ],
+              "showTimestamp": true
+            },
+            "fitMapBounds": true
+          },
+          "enableDataExport": false,
+          "tbAiTimeRanges": [
+            "2592000000",
+            "7776000000",
+            "31536000000"
+          ],
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          }
+        },
+        "sizeX": 15,
+        "sizeY": 10
+      },
+      "cbaebaa7-ed46-4db3-a97b-b6707ca31664": {
+        "id": "cbaebaa7-ed46-4db3-a97b-b6707ca31664",
+        "type": "timeseries",
+        "typeFullFqn": "system.cards.timeseries_table",
+        "config": {
+          "title": "Telemetry Fix History",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "padding": "4px",
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "8f6fb990-2dda-4a0f-94a9-b98ed019546f",
+              "dataKeys": [
+                {
+                  "name": "latitude",
+                  "type": "timeseries",
+                  "label": "Latitude",
+                  "color": "#2196f3",
+                  "settings": {
+                    "columnWidth": "105px"
+                  },
+                  "decimals": 5
+                },
+                {
+                  "name": "longitude",
+                  "type": "timeseries",
+                  "label": "Longitude",
+                  "color": "#4caf50",
+                  "settings": {
+                    "columnWidth": "105px"
+                  },
+                  "decimals": 5
+                },
+                {
+                  "name": "loc_quality",
+                  "type": "timeseries",
+                  "label": "Argos Class",
+                  "color": "#ffc107",
+                  "settings": {
+                    "columnWidth": "85px"
+                  }
+                },
+                {
+                  "name": "battery_v",
+                  "type": "timeseries",
+                  "label": "Battery (V)",
+                  "color": "#ffc107",
+                  "settings": {
+                    "columnWidth": "85px"
+                  },
+                  "decimals": 2
+                },
+                {
+                  "name": "loc_error_m",
+                  "type": "timeseries",
+                  "label": "Error (m)",
+                  "color": "#f44336",
+                  "settings": {
+                    "columnWidth": "75px"
+                  },
+                  "decimals": 0
+                },
+                {
+                  "name": "qc_flags",
+                  "type": "timeseries",
+                  "label": "QC Flags",
+                  "color": "#00bcd4",
+                  "settings": {
+                    "columnWidth": "85px"
+                  }
+                },
+                {
+                  "name": "sensor_type",
+                  "type": "timeseries",
+                  "label": "Sensor",
+                  "color": "#9c27b0",
+                  "settings": {
+                    "columnWidth": "70px"
+                  }
+                }
+              ]
+            }
+          ],
+          "enableFullscreen": false,
+          "useDashboardTimewindow": false,
+          "timewindow": {
+            "selectedTab": 0,
+            "realtime": {
+              "interval": 86400000,
+              "timewindowMs": 31536000000,
+              "advancedParams": {
+                "lastAggIntervalsConfig": {
+                  "2592000000": {
+                    "defaultAggInterval": 7200000
+                  },
+                  "7776000000": {
+                    "defaultAggInterval": 21600000
+                  },
+                  "31536000000": {
+                    "defaultAggInterval": 86400000
+                  }
+                }
+              },
+              "realtimeType": 0
+            },
+            "aggregation": {
+              "type": "NONE",
+              "limit": 25000
+            }
+          },
+          "settings": {
+            "showTimestamp": true,
+            "dateFormat": {
+              "format": "yyyy-MM-dd HH:mm:ss"
+            },
+            "enableSearch": true,
+            "enableSelectColumnDisplay": true,
+            "enableStickyHeader": true,
+            "enableStickyAction": true,
+            "displayPagination": true,
+            "defaultPageSize": 10,
+            "hideEmptyLines": false,
+            "sortOrder": {
+              "property": "createdTime",
+              "direction": "DESC"
+            },
+            "pageStepIncrement": 10,
+            "pageStepCount": 3
+          },
+          "displayTimewindow": true,
+          "enableDataExport": true,
+          "tbAiTimeRanges": [
+            "2592000000",
+            "7776000000",
+            "31536000000"
+          ],
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          }
+        },
+        "sizeX": 9,
+        "sizeY": 10
+      },
+      "3dc1df55-4e25-4fd1-9ce4-b904b1349f5c": {
+        "id": "3dc1df55-4e25-4fd1-9ce4-b904b1349f5c",
+        "type": "timeseries",
+        "typeFullFqn": "system.time_series_chart",
+        "config": {
+          "title": "Collar Battery Voltage (V)",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "datasources": [
+            {
+              "type": "entity",
+              "entityAliasId": "f625ddc9-488c-417d-bf3a-9a56a15507ff",
+              "dataKeys": [
+                {
+                  "name": "battery_v",
+                  "type": "timeseries",
+                  "label": "${entityName}",
+                  "color": "#2196f3",
+                  "settings": {},
+                  "units": "V",
+                  "decimals": 2
+                }
+              ]
+            }
+          ],
+          "useDashboardTimewindow": false,
+          "timewindow": {
+            "selectedTab": 0,
+            "realtime": {
+              "interval": 7200000,
+              "timewindowMs": 2592000000,
+              "advancedParams": {
+                "lastAggIntervalsConfig": {
+                  "604800000": {
+                    "defaultAggInterval": 1800000
+                  },
+                  "2592000000": {
+                    "defaultAggInterval": 7200000
+                  },
+                  "7776000000": {
+                    "defaultAggInterval": 21600000
+                  },
+                  "31536000000": {
+                    "defaultAggInterval": 86400000
+                  }
+                }
+              },
+              "realtimeType": 0
+            },
+            "aggregation": {
+              "type": "AVG",
+              "limit": 25000
+            }
+          },
+          "settings": {
+            "dataZoom": false,
+            "showLegend": true,
+            "legendConfig": {
+              "direction": "column",
+              "position": "bottom",
+              "sortDataKeys": false,
+              "showMin": false,
+              "showMax": false,
+              "showAvg": true,
+              "showTotal": false,
+              "showLatest": true
+            },
+            "thresholds": [
+              {
+                "type": "constant",
+                "value": 3.5,
+                "yAxisId": "default",
+                "lineColor": "#F59E0B",
+                "labelColor": "#FFFFFF",
+                "enableLabelBackground": true,
+                "labelBackground": "#F59E0B",
+                "lineType": "dashed"
+              },
+              {
+                "type": "constant",
+                "value": 3.4,
+                "yAxisId": "default",
+                "lineColor": "#EF4444",
+                "labelColor": "#FFFFFF",
+                "enableLabelBackground": true,
+                "labelBackground": "#EF4444",
+                "lineType": "dashed"
+              }
+            ]
+          },
+          "displayTimewindow": true,
+          "enableDataExport": true,
+          "tbAiTimeRanges": [
+            "604800000",
+            "2592000000",
+            "7776000000",
+            "31536000000"
+          ],
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          }
+        },
+        "sizeX": 12,
+        "sizeY": 8
+      },
+      "0079178c-6234-4994-b5aa-f5f2a8f7961c": {
+        "id": "0079178c-6234-4994-b5aa-f5f2a8f7961c",
+        "type": "alarm",
+        "typeFullFqn": "system.alarm_widgets.alarms_table",
+        "config": {
+          "title": "Wildlife Alerts & Alarms",
+          "showTitle": true,
+          "configMode": "basic",
+          "dropShadow": false,
+          "borderRadius": "8px",
+          "widgetStyle": {
+            "box-shadow": "0px 2px 4px 0px #00000024;"
+          },
+          "titleFont": {
+            "size": 21,
+            "sizeUnit": "px",
+            "weight": "500",
+            "lineHeight": "22px"
+          },
+          "alarmSource": {
+            "type": "entity",
+            "entityAliasId": "f625ddc9-488c-417d-bf3a-9a56a15507ff",
+            "dataKeys": [
+              {
+                "name": "createdTime",
+                "type": "alarm",
+                "label": "Created time",
+                "color": "#2196f3",
+                "settings": {}
+              },
+              {
+                "name": "originator",
+                "type": "alarm",
+                "label": "Animal Originator",
+                "color": "#4caf50",
+                "settings": {}
+              },
+              {
+                "name": "type",
+                "type": "alarm",
+                "label": "Alert Type",
+                "color": "#f44336",
+                "settings": {}
+              },
+              {
+                "name": "severity",
+                "type": "alarm",
+                "label": "Severity",
+                "color": "#ffc107",
+                "settings": {}
+              },
+              {
+                "name": "status",
+                "type": "alarm",
+                "label": "Status",
+                "color": "#9c27b0",
+                "settings": {}
+              }
+            ]
+          },
+          "alarmFilterConfig": {
+            "searchPropagatedAlarms": true
+          },
+          "alarmsPollingInterval": 5,
+          "useDashboardTimewindow": true,
+          "timewindow": {
+            "selectedTab": 0,
+            "realtime": {
+              "interval": 7200000,
+              "timewindowMs": 2592000000,
+              "advancedParams": {
+                "lastAggIntervalsConfig": {
+                  "604800000": {
+                    "defaultAggInterval": 1800000
+                  },
+                  "2592000000": {
+                    "defaultAggInterval": 7200000
+                  },
+                  "7776000000": {
+                    "defaultAggInterval": 21600000
+                  },
+                  "31536000000": {
+                    "defaultAggInterval": 86400000
+                  }
+                }
+              },
+              "realtimeType": 0
+            },
+            "aggregation": {
+              "type": "NONE",
+              "limit": 25000
+            }
+          },
+          "settings": {
+            "allowAcknowledgment": true,
+            "allowClear": true,
+            "allowAssign": true
+          },
+          "actions": {
+            "rowClick": [
+              {
+                "id": "0ff793ef-2e40-4bf6-bc91-5500337fdd37",
+                "name": "Open originator",
+                "icon": "open_in_new",
+                "type": "openDashboardState",
+                "targetDashboardStateId": "animal_details",
+                "setEntityId": true
+              }
+            ]
+          },
+          "displayTimewindow": true,
+          "enableDataExport": true,
+          "tbAiTimeRanges": [
+            "604800000",
+            "2592000000",
+            "7776000000",
+            "31536000000"
+          ],
+          "timewindowStyle": {
+            "showIcon": true,
+            "icon": "date_range",
+            "iconSize": "16px",
+            "iconPosition": "left",
+            "displayTypePrefix": false
+          },
+          "datasources": []
+        },
+        "sizeX": 12,
+        "sizeY": 8
+      }
+    },
+    "states": {
+      "default": {
+        "name": "Wildlife Monitoring & Tracking Center",
+        "root": true,
+        "layouts": {
+          "main": {
+            "widgets": {},
+            "gridSettings": {
+              "layoutType": "html",
+              "htmlPageConfig": {
+                "settings": {
+                  "type": "ANGULAR",
+                  "html": "<div class=\"wildlife-page\">\n  <header class=\"wildlife-page__header\">\n    <div class=\"wildlife-page__titles\">\n      <div class=\"wildlife-page__brand\">\n        <tb-icon class=\"wildlife-page__brand-icon\">mdi:radar</tb-icon>\n        <h1 class=\"wildlife-page__title\">Wildlife Monitoring &amp; Tracking Center</h1>\n      </div>\n      <p class=\"wildlife-page__subtitle\">Unified telemetry operations: tracks, subject tags, battery voltages, and alert monitoring</p>\n    </div>\n    <div class=\"wildlife-page__header-meta\">\n      <span class=\"wildlife-page__live-badge\">\n        <span class=\"wildlife-page__pulse-dot\"></span> Live Telemetry\n      </span>\n    </div>\n  </header>\n\n  <section class=\"wildlife-page__kpis\">\n    <div class=\"kpi-card\">\n      <div class=\"kpi-card__top\">\n        <span class=\"kpi-card__icon\"><tb-icon>mdi:paw</tb-icon></span>\n        <span class=\"kpi-card__label\">Total Tracked Wildlife</span>\n      </div>\n      <div class=\"kpi-card__value\">{{ totalWildlife }}</div>\n      <div class=\"kpi-card__caption\">Catalogued subjects in field</div>\n    </div>\n\n    <div class=\"kpi-card\">\n      <div class=\"kpi-card__top\">\n        <span class=\"kpi-card__icon kpi-card__icon--ok\"><tb-icon>mdi:access-point-check</tb-icon></span>\n        <span class=\"kpi-card__label\">Active Subject Tags</span>\n      </div>\n      <div class=\"kpi-card__value\">{{ activeTags }}</div>\n      <div class=\"kpi-card__caption\">Fix in the last 48 h</div>\n    </div>\n\n    <div class=\"kpi-card\">\n      <div class=\"kpi-card__top\">\n        <span class=\"kpi-card__icon\" [class.kpi-card__icon--warn]=\"batteryTone === 'warn'\" [class.kpi-card__icon--crit]=\"batteryTone === 'crit'\"><tb-icon>mdi:battery-heart-variant</tb-icon></span>\n        <span class=\"kpi-card__label\">Collar Battery Status</span>\n      </div>\n      <div class=\"kpi-card__value\">{{ avgBattery != null ? (avgBattery | number:'1.2-2') : '—' }}<small>V</small></div>\n      <div class=\"kpi-card__caption\">Mean voltage · {{ batteryHealthLabel }}</div>\n    </div>\n\n    <div class=\"kpi-card\">\n      <div class=\"kpi-card__top\">\n        <span class=\"kpi-card__icon kpi-card__icon--marine\"><tb-icon>mdi:fish</tb-icon></span>\n        <span class=\"kpi-card__label\">Marine Fauna</span>\n      </div>\n      <div class=\"kpi-card__value\">{{ marineCount }}</div>\n      <div class=\"kpi-card__caption\">Pelagic &amp; coastal tags</div>\n    </div>\n\n    <div class=\"kpi-card\">\n      <div class=\"kpi-card__top\">\n        <span class=\"kpi-card__icon kpi-card__icon--avian\"><tb-icon>mdi:feather</tb-icon></span>\n        <span class=\"kpi-card__label\">Land &amp; Avian Subjects</span>\n      </div>\n      <div class=\"kpi-card__value\">{{ landAvianCount }}</div>\n      <div class=\"kpi-card__caption\">Terrestrial &amp; flyway subjects</div>\n    </div>\n  </section>\n\n  <nav class=\"wildlife-page__tabs\">\n    @for (t of tabs; track t.id) {\n      <button type=\"button\" class=\"wildlife-page__tab\" [class.is-active]=\"activeTab === t.id\" (click)=\"selectTab(t.id)\">\n        <tb-icon>{{ t.icon }}</tb-icon>\n        <span>{{ t.label }}</span>\n      </button>\n    }\n  </nav>\n\n  <main class=\"wildlife-page__content\">\n    @switch (activeTab) {\n      @case ('central') {\n        <div class=\"wildlife-page__embed\">\n          <div class=\"tb-ai-shared-range tb-ai-shared-range--embed\" data-tb-ai-time-range=\"all_wildlife_view\"></div><tb-dashboard-state [ctx]=\"ctx\" stateId=\"all_wildlife_view\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n        </div>\n      }\n      @case ('marine') {\n        <div class=\"wildlife-page__embed\">\n          <tb-dashboard-state [ctx]=\"ctx\" stateId=\"marine_wildlife_view\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n        </div>\n      }\n      @case ('land_avian') {\n        <div class=\"wildlife-page__embed\">\n          <tb-dashboard-state [ctx]=\"ctx\" stateId=\"land___avian_view\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n        </div>\n      }\n    }\n  </main>\n</div>",
+                  "css": "/* tb-ai-palette */ .wildlife-page { --canvas: var(--tb-ai-canvas, #F7F8FA); --surface: var(--tb-ai-surface, #FFFFFF); --text: var(--tb-ai-text, rgba(0,0,0,0.87)); --text-secondary: var(--tb-ai-text-secondary, rgba(0,0,0,0.54)); --border: var(--tb-ai-border, rgba(0,0,0,0.12)); --primary: var(--tb-ai-primary, var(--tb-primary-500, #00695C)); --on-primary: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)); --accent: var(--tb-ai-accent, var(--tb-accent-500, #FF5722)); }\ntb-icon {\n  width: 1em;\n  height: 1em;\n  min-width: 1em;\n  min-height: 1em;\n  font-size: 24px;\n  line-height: 1;\n}\n\n.wildlife-page {\n  --tb-ai-font: 'Inter',-apple-system,BlinkMacSystemFont,sans-serif;\n  --tb-ai-card-border: 1px solid var(--border);\n  --tb-ai-card-radius: 12px;\n  --tb-ai-card-shadow: 0 2px 8px rgba(0,0,0,0.04);\n  --tb-ai-card-padding: 16px;\n  --tb-ai-card-title-size: 13px;\n  --tb-ai-card-title-weight: 600;\n  --tb-ai-card-title-color: var(--text-secondary);\n  --tb-ai-card-title-line-height: 18px;\n  --tb-ai-table-header-size: 12px;\n  --tb-ai-table-header-weight: 600;\n  --tb-ai-table-header-color: var(--text-secondary);\n  --tb-ai-table-header-transform: uppercase;\n  --tb-ai-table-header-letter-spacing: 0.04em;\n  --tb-ai-table-cell-size: 13px;\n  --tb-ai-table-cell-weight: 400;\n  --tb-ai-table-cell-color: var(--text);\n  --tb-ai-table-divider-color: var(--border);\n  height: 100%;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 16px;\n  padding: 20px;\n  background: var(--canvas);\n  color: var(--text);\n  font-family: var(--tb-ai-font);\n  overflow-y: auto;\n}\n\n.wildlife-page__header {\n  display: flex;\n  align-items: flex-start;\n  justify-content: space-between;\n  flex-wrap: wrap;\n  gap: 12px;\n  padding-bottom: 4px;\n}\n\n.wildlife-page__titles {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.wildlife-page__brand {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n}\n\n.wildlife-page__brand-icon {\n  font-size: 26px;\n  color: var(--primary);\n}\n\n.wildlife-page__title {\n  margin: 0;\n  font-size: 22px;\n  font-weight: 700;\n  line-height: 28px;\n  letter-spacing: -0.01em;\n  color: var(--text);\n}\n\n.wildlife-page__subtitle {\n  margin: 0;\n  font-size: 13px;\n  color: var(--text-secondary);\n}\n\n.wildlife-page__header-meta {\n  display: flex;\n  align-items: center;\n  gap: 10px;\n}\n\n.wildlife-page__live-badge {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  padding: 4px 12px;\n  border-radius: 999px;\n  font-size: 12px;\n  font-weight: 600;\n  background: color-mix(in srgb,var(--primary) 12%,transparent);\n  color: var(--primary);\n  border: 1px solid color-mix(in srgb,var(--primary) 25%,transparent); white-space: nowrap; flex: none;\n}\n\n.wildlife-page__pulse-dot {\n  width: 7px;\n  height: 7px;\n  border-radius: 50%;\n  background: #10B981;\n  box-shadow: 0 0 6px #10B981; white-space: nowrap; flex: none;\n}\n\n.wildlife-page__kpis {\n  display: grid;\n  grid-template-columns: repeat(auto-fit,minmax(200px,1fr));\n  gap: 14px;\n}\n\n.kpi-card {\n  display: flex;\n  flex-direction: column;\n  gap: 6px;\n  padding: var(--tb-ai-card-padding);\n  background: var(--surface);\n  border: var(--tb-ai-card-border);\n  border-radius: var(--tb-ai-card-radius);\n  box-shadow: var(--tb-ai-card-shadow);\n}\n\n.kpi-card__top {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.kpi-card__icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 30px;\n  height: 30px;\n  border-radius: 8px;\n  background: color-mix(in srgb,var(--primary) 14%,transparent);\n  color: var(--primary);\n}\n\n.kpi-card__icon tb-icon {\n  font-size: 18px;\n}\n\n.kpi-card__icon--ok {\n  background: color-mix(in srgb,#10B981 14%,transparent);\n  color: #10B981;\n}\n\n.kpi-card__icon--warn {\n  background: color-mix(in srgb,#F59E0B 14%,transparent);\n  color: #F59E0B;\n}\n\n.kpi-card__icon--crit {\n  background: color-mix(in srgb,#EF4444 14%,transparent);\n  color: #EF4444;\n}\n\n.kpi-card__icon--marine {\n  background: color-mix(in srgb,#0284C7 14%,transparent);\n  color: #0284C7;\n}\n\n.kpi-card__icon--avian {\n  background: color-mix(in srgb,#059669 14%,transparent);\n  color: #059669;\n}\n\n.kpi-card__label {\n  font-size: var(--tb-ai-card-title-size);\n  font-weight: var(--tb-ai-card-title-weight);\n  color: var(--tb-ai-card-title-color);\n  letter-spacing: 0.02em;\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.kpi-card__value {\n  font-size: 26px;\n  font-weight: 700;\n  line-height: 1.1;\n  color: var(--text);\n  font-variant-numeric: tabular-nums;\n}\n\n.kpi-card__value small {\n  font-size: 14px;\n  font-weight: 500;\n  margin-left: 3px;\n  color: var(--text-secondary);\n}\n\n.kpi-card__caption {\n  font-size: 12px;\n  color: var(--text-secondary);\n}\n\n.wildlife-page__tabs {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  border-bottom: 1px solid var(--border);\n  padding-bottom: 4px;\n  overflow-x: auto;\n  white-space: nowrap;\n  flex: none;\n  max-width: 100%;\n  min-width: 0; overflow-y: hidden;\n}\n\n.wildlife-page__tab {\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  padding: 8px 16px;\n  border-radius: 8px;\n  border: none;\n  background: transparent;\n  color: var(--text-secondary);\n  font-size: 13px;\n  font-weight: 600;\n  cursor: pointer;\n  transition: all 0.15s ease;\n}\n\n.wildlife-page__tab tb-icon {\n  font-size: 18px;\n}\n\n.wildlife-page__tab:hover {\n  color: var(--text);\n  background: color-mix(in srgb,var(--text) 5%,transparent);\n}\n\n.wildlife-page__tab.is-active {\n  color: var(--primary);\n  background: color-mix(in srgb,var(--primary) 12%,transparent);\n}\n\n.wildlife-page__content {\n  flex: 1;\n  min-height: 0;\n  display: flex;\n  flex-direction: column;\n}\n\n.wildlife-page__embed {\n  flex: 1;\n  min-height: 760px;\n  height: 100%;\n}\n\n.wildlife-page__embed tb-dashboard-state {\n  display: block;\n  width: 100%;\n  height: 100%;\n}\n\n/* tb-ai-whole-sections */\n.wildlife-page > * { flex-shrink: 0; }\n.wildlife-page__content { flex: 1 0 auto; min-height: auto; }\n\n/* tb-ai-shared-range */\n:has(> .tb-ai-shared-range--title) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }\n.tb-ai-shared-range--title { margin-left: auto; }\n:has(> .tb-ai-shared-range--embed) { display: flex; flex-direction: column; }\n.tb-ai-shared-range--embed { align-self: flex-end; flex: none; margin-bottom: 8px; }\n:has(> .tb-ai-shared-range--embed) > tb-dashboard-state { flex: 1 1 auto; min-height: 0; height: auto; }\n\n/* tb-ai-responsive */\n@media (max-width: 1279px) {\n  .wildlife-page__embed:has(> tb-dashboard-state[stateid=\"all_wildlife_view\"]) { height: 2170px; min-height: 2170px; }\n  .wildlife-page__embed:has(> tb-dashboard-state[stateid=\"marine_wildlife_view\"]) { height: 1130px; min-height: 1130px; }\n  .wildlife-page__embed:has(> tb-dashboard-state[stateid=\"land___avian_view\"]) { height: 1130px; min-height: 1130px; }\n}",
+                  "js": "(function tbAiTimeRanges(ctx) {\n  var api = window.tbAiTimeRanges;\n  if (!api || api.version !== 7) {\n    if (api) { api.sync = api.schedule = function () {}; }\n    api = window.tbAiTimeRanges = { version: 7, contexts: [], timer: null };\n    var MAX_BUCKETS = 500;\n    var style = document.createElement('style');\n    style.textContent = [\n      '.tb-ai-range { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 3px; border-radius: 10px;',\n      '  max-width: 100%; box-sizing: border-box; overflow-x: auto; scrollbar-width: thin;',\n      '  text-transform: none; letter-spacing: normal;',\n      '  background: color-mix(in srgb, var(--tb-ai-text, rgba(0, 0, 0, 0.87)) 6%, transparent); }',\n      '.tb-ai-range__btn { min-width: 40px; padding: 3px 10px; border: none; border-radius: 7px; background: transparent;',\n      '  color: var(--tb-ai-text-secondary, rgba(0, 0, 0, 0.54)); font: inherit; font-size: 12px; font-weight: 500;',\n      '  line-height: 18px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }',\n      '.tb-ai-range__btn:hover { color: var(--tb-ai-text, rgba(0, 0, 0, 0.87)); }',\n      '.tb-ai-range__btn--active, .tb-ai-range__btn--active:hover { background: var(--tb-ai-primary, var(--tb-primary-500, #00695C));',\n      '  color: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)); }',\n      '.tb-ai-range > * { flex: none; }',\n      '.tb-ai-range--widget { margin-top: 6px; }',\n      '.tb-widget-title:has(.tb-ai-range--widget) { min-width: 0 !important; max-height: none !important; overflow: visible !important; }',\n      '.tb-ai-range__custom { display: inline-flex; align-items: center; min-width: 0; }',\n      '.tb-ai-range__custom .tb-timewindow { display: inline-flex !important; align-items: center; gap: 4px; margin: 0 !important;',\n      '  padding: 3px 10px !important; border-radius: 7px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease;',\n      '  color: var(--tb-ai-text-secondary, rgba(0, 0, 0, 0.54)) !important; font-size: 12px !important; font-weight: 500 !important;',\n      '  line-height: 18px !important; }',\n      '.tb-ai-range__custom .tb-timewindow:hover { color: var(--tb-ai-text, rgba(0, 0, 0, 0.87)) !important; }',\n      '.tb-ai-range__custom tb-icon { font-size: 16px !important; width: 16px !important; height: 16px !important;',\n      '  min-width: 16px; line-height: 16px !important; color: inherit !important; }',\n      '.tb-ai-range__custom .tb-timewindow-label { font: inherit !important; color: inherit !important; max-width: 220px;',\n      '  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',\n      '.tb-ai-range__custom:not(.tb-ai-range__custom--active) .tb-timewindow-label { display: none !important; }',\n      '.tb-ai-range__custom:not(.tb-ai-range__custom--active) .tb-timewindow::after { content: \"Custom\"; }',\n      '.tb-ai-range__custom--active .tb-timewindow, .tb-ai-range__custom--active .tb-timewindow:hover {',\n      '  background: var(--tb-ai-primary, var(--tb-primary-500, #00695C));',\n      '  color: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)) !important; }',\n      '[data-tb-ai-time-range]:empty { display: none; }',\n      '*:has(> [data-tb-ai-time-range]:not(:empty)) { flex-wrap: wrap !important; row-gap: 8px; overflow-x: visible !important; }',\n      '*:has(> [data-tb-ai-time-range]:not(:empty)) > :not([data-tb-ai-time-range]) { min-width: 0; max-width: 100%;',\n      '  overflow-x: auto; scrollbar-width: thin; }'\n    ].join('\\n');\n    document.head.appendChild(style);\n    var QUICK = {\n      CURRENT_HOUR: ['This hour', 1], CURRENT_DAY: ['Today', 24], CURRENT_DAY_SO_FAR: ['Today', 24],\n      YESTERDAY: ['Yesterday', 24], DAY_BEFORE_YESTERDAY: ['Day before', 24], THIS_DAY_LAST_WEEK: ['Day last week', 24],\n      CURRENT_WEEK: ['This week', 168], CURRENT_WEEK_ISO: ['This week', 168],\n      CURRENT_WEEK_SO_FAR: ['Week to date', 168], CURRENT_WEEK_ISO_SO_FAR: ['Week to date', 168],\n      PREVIOUS_WEEK: ['Last week', 168], PREVIOUS_WEEK_ISO: ['Last week', 168],\n      CURRENT_MONTH: ['This month', 744], CURRENT_MONTH_SO_FAR: ['Month to date', 744], PREVIOUS_MONTH: ['Last month', 744],\n      CURRENT_QUARTER: ['This quarter', 2208], CURRENT_QUARTER_SO_FAR: ['Quarter to date', 2208], PREVIOUS_QUARTER: ['Last quarter', 2208],\n      CURRENT_HALF_YEAR: ['This half-year', 4392], CURRENT_HALF_YEAR_SO_FAR: ['Half-year to date', 4392], PREVIOUS_HALF_YEAR: ['Last half-year', 4392],\n      CURRENT_YEAR: ['This year', 8760], CURRENT_YEAR_SO_FAR: ['Year to date', 8760], PREVIOUS_YEAR: ['Last year', 8760]\n    };\n    var label = function (key) {\n      if (QUICK[key]) { return QUICK[key][0]; }\n      var ms = Number(key);\n      var minute = 60000, hour = 3600000, day = 86400000, year = 365 * day;\n      if (ms % year === 0) { return (ms / year) + 'y'; }\n      if (ms % day === 0 && ms > day) { return (ms / day) + 'd'; }\n      if (ms % hour === 0) { return (ms / hour) + 'h'; }\n      return Math.max(1, Math.round(ms / minute)) + 'm';\n    };\n    var spanMs = function (key) {\n      return QUICK[key] ? QUICK[key][1] * 3600000 : Number(key);\n    };\n    var order = function (a, b) {\n      var quickA = QUICK[a] ? 1 : 0, quickB = QUICK[b] ? 1 : 0;\n      if (quickA !== quickB) { return quickA - quickB; }\n      if (spanMs(a) !== spanMs(b)) { return spanMs(a) - spanMs(b); }\n      var pastA = quickA && a.indexOf('CURRENT_') !== 0 ? 1 : 0, pastB = quickB && b.indexOf('CURRENT_') !== 0 ? 1 : 0;\n      return pastA - pastB || (a < b ? -1 : a > b ? 1 : 0);\n    };\n    var rootView = function () {\n      for (var i = api.contexts.length - 1; i >= 0; i--) {\n        var context = api.contexts[i];\n        var ref = context.changeDetectorValue || context.containerChangeDetectorValue;\n        if (ref && ref._lView) { return ref._lView; }\n      }\n      return null;\n    };\n    var widgets = function () {\n      var found = [];\n      var seen = new Set();\n      var stack = [rootView()];\n      while (stack.length) {\n        var node = stack.pop();\n        if (!Array.isArray(node) || seen.has(node)) { continue; }\n        seen.add(node);\n        for (var i = 0; i < node.length; i++) {\n          var item = node[i];\n          if (Array.isArray(item)) {\n            stack.push(item);\n          } else if (item && typeof item.onTimewindowChanged === 'function' && item.widget && item.widgetContext\n              && item.elementRef && found.indexOf(item) < 0) {\n            found.push(item);\n          }\n        }\n      }\n      return found;\n    };\n    var ranges = function (widget) {\n      var config = widget.widget.config || {};\n      var tw = config.useDashboardTimewindow === false && config.timewindow;\n      if (!tw) { return null; }\n      var realtime = (tw.realtime && tw.realtime.advancedParams) || {};\n      var history = (tw.history && tw.history.advancedParams) || {};\n      var options = [];\n      var add = function (key) {\n        key = String(key);\n        if ((QUICK[key] || Number(key) > 0) && options.indexOf(key) < 0) { options.push(key); }\n      };\n      if (Array.isArray(config.tbAiTimeRanges) && config.tbAiTimeRanges.length) {\n        config.tbAiTimeRanges.forEach(add);\n      } else {\n        (realtime.allowedLastIntervals || []).forEach(add);\n        (realtime.allowedQuickIntervals || []).concat(history.allowedQuickIntervals || []).forEach(add);\n      }\n      options.sort(order);\n      return options.length > 1 ? options : null;\n    };\n    var current = function (widget) {\n      var tw = widget.widget.config.timewindow || {};\n      if (tw.selectedTab === 1) {\n        var history = tw.history || {};\n        return history.historyType === 2 ? history.quickInterval : 'custom';\n      }\n      var realtime = tw.realtime || {};\n      if (realtime.realtimeType === 1) { return realtime.quickInterval; }\n      return realtime.realtimeType === 0 || realtime.realtimeType === undefined ? String(realtime.timewindowMs) : 'custom';\n    };\n    var bucket = function (window, key, configName) {\n      var params = window.advancedParams || {};\n      var agg = params[configName] && params[configName][key];\n      return Math.max((agg && agg.defaultAggInterval) || 1000, Math.ceil(spanMs(key) / MAX_BUCKETS));\n    };\n    var clone = function (value) {\n      return value === undefined ? undefined : JSON.parse(JSON.stringify(value));\n    };\n    var remember = function (widget) {\n      if (!widget.tbAiOwn) {\n        var own = widget.widget.config.timewindow || {};\n        widget.tbAiOwn = { aggregation: clone(own.aggregation), window: clone(own.realtime), history: clone(own.history) };\n      }\n    };\n    var spanOf = function (tw) {\n      if (tw.selectedTab === 1) {\n        var history = tw.history || {};\n        if (history.historyType === 2) { return spanMs(history.quickInterval); }\n        if (history.historyType === 1 && history.fixedTimewindow) {\n          return history.fixedTimewindow.endTimeMs - history.fixedTimewindow.startTimeMs;\n        }\n        return history.timewindowMs || 0;\n      }\n      var realtime = tw.realtime || {};\n      return realtime.realtimeType === 1 ? spanMs(realtime.quickInterval) : realtime.timewindowMs || 0;\n    };\n    var ownParams = function (widget, tw) {\n      [['realtime', widget.tbAiOwn.window], ['history', widget.tbAiOwn.history]].forEach(function (pair) {\n        if (pair[1] && pair[1].advancedParams) {\n          tw[pair[0]] = Object.assign({}, tw[pair[0]], { advancedParams: clone(pair[1].advancedParams) });\n        }\n      });\n    };\n    var customBucket = function (widget, tw) {\n      var span = spanOf(tw);\n      var config = (((widget.tbAiOwn.window || {}).advancedParams) || {}).lastAggIntervalsConfig || {};\n      var keys = Object.keys(config).map(Number).filter(function (ms) { return ms > 0; }).sort(function (a, b) { return a - b; });\n      var preset = keys.filter(function (ms) { return ms >= span; })[0] || keys[keys.length - 1];\n      var bucket = preset ? config[String(preset)].defaultAggInterval : 0;\n      return Math.max(Math.min(bucket || 0, Math.floor(span / 2)), Math.ceil(span / MAX_BUCKETS), 1000);\n    };\n    var apply = function (widget, key) {\n      remember(widget);\n      var tw = JSON.parse(JSON.stringify(widget.widget.config.timewindow || {}));\n      if (widget.tbAiOwn.aggregation) { tw.aggregation = clone(widget.tbAiOwn.aggregation); }\n      ownParams(widget, tw);\n      if (!QUICK[key]) {\n        tw.selectedTab = 0;\n        tw.realtime = Object.assign({}, tw.realtime, { realtimeType: 0, timewindowMs: Number(key) });\n        tw.realtime.interval = bucket(tw.realtime, key, 'lastAggIntervalsConfig');\n      } else if (key.indexOf('CURRENT_') === 0) {\n        tw.selectedTab = 0;\n        tw.realtime = Object.assign({}, tw.realtime, { realtimeType: 1, quickInterval: key });\n        tw.realtime.interval = bucket(tw.realtime, key, 'quickAggIntervalsConfig');\n      } else {\n        tw.selectedTab = 1;\n        tw.history = Object.assign({}, tw.history, { historyType: 2, quickInterval: key });\n        tw.history.interval = bucket(tw.history, key, 'quickAggIntervalsConfig');\n      }\n      widget.widget.config.timewindow = tw;\n      widget.onTimewindowChanged(tw);\n    };\n    var anchorOf = function (widget) {\n      if (widget.tbAiAnchor && widget.tbAiAnchor.isConnected) { return widget.tbAiAnchor; }\n      var element = widget.elementRef.nativeElement;\n      var container = element.closest('tb-widget-container') || element.parentElement;\n      widget.tbAiAnchor = container && container.querySelector('tb-timewindow');\n      return widget.tbAiAnchor;\n    };\n    var hide = function (anchor) {\n      var control = anchor.parentElement;\n      if (control && control.classList.contains('tb-ai-range')) {\n        control.insertAdjacentElement('beforebegin', anchor);\n        if (control.classList.contains('tb-ai-range--widget')) { control.remove(); }\n      }\n      anchor.classList.remove('tb-ai-range__custom', 'tb-ai-range__custom--active');\n      anchor.style.display = 'none';\n    };\n    var render = function (control, targets, options, anchor) {\n      control.tbAiRangeWidgets = targets;\n      var active = current(targets[0]);\n      var custom = options.indexOf(active) < 0;\n      if (anchor) {\n        anchor.style.display = '';\n        anchor.classList.add('tb-ai-range__custom');\n        anchor.classList.toggle('tb-ai-range__custom--active', custom);\n        if (anchor.parentElement !== control || control.lastElementChild !== anchor) { control.appendChild(anchor); }\n      }\n      var key = options.join(',') + '|' + active;\n      if (control.getAttribute('data-key') === key) { return; }\n      control.setAttribute('data-key', key);\n      control.querySelectorAll('.tb-ai-range__btn').forEach(function (button) { button.remove(); });\n      options.forEach(function (key) {\n        var button = document.createElement('button');\n        button.type = 'button';\n        button.className = 'tb-ai-range__btn' + (key === active ? ' tb-ai-range__btn--active' : '');\n        button.setAttribute('data-range', key);\n        button.textContent = label(key);\n        control.insertBefore(button, anchor && anchor.parentElement === control ? anchor : null);\n      });\n    };\n    var follow = function (marker, members) {\n      members.forEach(remember);\n      var leader = JSON.stringify(members[0].widget.config.timewindow || {});\n      if (marker.tbAiLeader !== undefined && marker.tbAiLeader !== leader) {\n        members.slice(1).forEach(function (widget) {\n          var tw = JSON.parse(leader);\n          var own = widget.tbAiOwn.aggregation;\n          ownParams(widget, tw);\n          if (own) {\n            tw.aggregation = clone(own);\n            var window = tw.selectedTab === 1 ? tw.history : tw.realtime;\n            if (window && own.type && own.type !== 'NONE') {\n              window.interval = customBucket(widget, tw);\n            }\n          }\n          widget.widget.config.timewindow = tw;\n          widget.onTimewindowChanged(tw);\n        });\n      }\n      marker.tbAiLeader = leader;\n    };\n    var shared = function (ranged) {\n      var groups = [];\n      document.querySelectorAll('[data-tb-ai-time-range]').forEach(function (marker) {\n        var stateId = marker.getAttribute('data-tb-ai-time-range');\n        var embeds = Array.prototype.filter.call(document.querySelectorAll('tb-dashboard-state'), function (embed) {\n          return embed.getAttribute('stateId') === stateId;\n        });\n        var members = ranged.filter(function (widget) {\n          var element = widget.elementRef.nativeElement;\n          return embeds.some(function (embed) { return embed.contains(element); });\n        });\n        groups.push({ marker: marker, widgets: members });\n      });\n      return groups;\n    };\n    api.sync = function () {\n      api.timer = null;\n      document.querySelectorAll('.tb-ai-range--widget').forEach(function (control) {\n        if (!control.querySelector('tb-timewindow')) { control.remove(); }\n      });\n      if (!rootView()) { return; }\n      var ranged = widgets().filter(function (widget) {\n        var element = widget.elementRef.nativeElement;\n        return ranges(widget) && element && element.isConnected;\n      });\n      var grouped = [];\n      shared(ranged).forEach(function (group) {\n        var marker = group.marker;\n        if (!group.widgets.length) {\n          marker.querySelectorAll('.tb-ai-range__btn').forEach(function (button) { button.remove(); });\n          marker.removeAttribute('data-key');\n          return;\n        }\n        var options = [];\n        group.widgets.forEach(function (widget) {\n          grouped.push(widget);\n          ranges(widget).forEach(function (key) { if (options.indexOf(key) < 0) { options.push(key); } });\n        });\n        options.sort(order);\n        group.widgets.slice(1).forEach(function (widget) {\n          var anchor = anchorOf(widget);\n          if (anchor) { hide(anchor); }\n        });\n        marker.classList.add('tb-ai-range');\n        follow(marker, group.widgets);\n        render(marker, group.widgets, options, anchorOf(group.widgets[0]));\n      });\n      ranged.forEach(function (widget) {\n        remember(widget);\n        if (grouped.indexOf(widget) >= 0) { return; }\n        var anchor = anchorOf(widget);\n        if (!anchor) { return; }\n        var control = anchor.parentElement;\n        if (!control || !control.classList.contains('tb-ai-range--widget')) {\n          control = document.createElement('div');\n          control.className = 'tb-ai-range tb-ai-range--widget';\n          anchor.insertAdjacentElement('beforebegin', control);\n        }\n        render(control, [widget], ranges(widget), anchor);\n      });\n    };\n    api.schedule = function () {\n      if (!api.timer) { api.timer = setTimeout(api.sync, 120); }\n    };\n    document.addEventListener('click', function (event) {\n      if (event.target && event.target.closest && event.target.closest('.cdk-overlay-container')) {\n        setTimeout(api.schedule, 300);\n      }\n      var button = event.target && event.target.closest && event.target.closest('.tb-ai-range__btn');\n      var control = button && button.closest('.tb-ai-range');\n      if (!control || !control.tbAiRangeWidgets) { return; }\n      event.stopPropagation();\n      var key = button.getAttribute('data-range');\n      control.tbAiRangeWidgets.forEach(function (widget) { apply(widget, key); });\n      if (control.hasAttribute('data-tb-ai-time-range')) {\n        control.tbAiLeader = JSON.stringify(control.tbAiRangeWidgets[0].widget.config.timewindow || {});\n      }\n      api.sync();\n    }, true);\n    new MutationObserver(function (mutations) {\n      for (var i = 0; i < mutations.length; i++) {\n        var added = mutations[i].addedNodes;\n        for (var j = 0; j < added.length; j++) {\n          var node = added[j];\n          if (node.nodeType === 1 && (node.tagName === 'TB-TIMEWINDOW' || node.querySelector('tb-timewindow')\n              || node.hasAttribute('data-tb-ai-time-range') || node.querySelector('[data-tb-ai-time-range]'))) {\n            api.schedule();\n            return;\n          }\n        }\n      }\n    }).observe(document.body, { childList: true, subtree: true });\n  }\n  api.contexts.push(ctx);\n  if (typeof ctx.registerDestroyCallback === 'function') {\n    ctx.registerDestroyCallback(function () {\n      var index = api.contexts.indexOf(ctx);\n      if (index >= 0) { api.contexts.splice(index, 1); }\n    });\n  }\n  api.schedule();\n})(ctx);\nthis.ctx = ctx;\n// A tag counts as reporting with a fix in the last 48 h. ThingsBoard's own `active` flag only says when\n// animalcentral last pushed, not when the tag last reported.\nconst QUIET_MS = 48 * 3600000;\n// The battery alert rule's threshold (below_v in the team file), and a watch level just above it.\nconst ALERT_V = 3.4, WATCH_V = 3.5;\nthis.totalWildlife = 0;\nthis.activeTags = 0;\nthis.avgBattery = null;\nthis.batteryTone = 'ok';\nthis.batteryHealthLabel = 'Normal Power';\nthis.marineCount = 0;\nthis.landAvianCount = 0;\n\nthis.tabs = [\n  { id: 'central', label: 'Central Operations', icon: 'mdi:view-dashboard' },\n  { id: 'marine', label: 'Marine Wildlife', icon: 'mdi:water' },\n  { id: 'land_avian', label: 'Land & Avian', icon: 'mdi:terrain' }\n];\n\nconst storedTab = (ctx.stateController.getStateParams() || {}).wildlifeTab;\nthis.activeTab = this.tabs.some((t) => t.id === storedTab) ? storedTab : this.tabs[0].id;\n\nthis.selectTab = (id) => {\n  this.activeTab = id;\n  ctx.detectChanges();\n  ctx.stateController.updateState(null, Object.assign({}, ctx.stateController.getStateParams(), { wildlifeTab: id }));\n};\n\nlet allSubId = null;\nlet marineSubId = null;\nlet landAvianSubId = null;\n\nctx.subscriptionApi.createSubscription({\n  type: 'latest',\n  datasources: [{\n    type: 'entity',\n    entityAliasId: ctx.aliasController.getEntityAliasId('All Wildlife'),\n    dataKeys: [\n      { type: 'timeseries', name: 'latitude', settings: {} },\n      { type: 'timeseries', name: 'battery_v', settings: {} }\n    ]\n  }],\n  callbacks: {\n    onDataUpdated: (sub) => {\n      const entities = {};\n      for (const e of sub.data || []) {\n        const ds = e.datasource;\n        if (!entities[ds.entityId]) {\n          entities[ds.entityId] = { id: ds.entityId, fixTs: null, battery: null };\n        }\n        const last = e.data && e.data.length ? e.data[e.data.length - 1] : null;\n        const lastVal = last ? last[1] : null;\n        if (e.dataKey.name === 'latitude') {\n          entities[ds.entityId].fixTs = last && lastVal !== '' && lastVal != null ? last[0] : null;\n        } else if (e.dataKey.name === 'battery_v') {\n          // a tag whose vendor reports no voltage arrives as '', which Number() would turn into 0 V\n          entities[ds.entityId].battery = lastVal != null && lastVal !== '' ? Number(lastVal) : null;\n        }\n      }\n      const list = Object.values(entities);\n      this.totalWildlife = list.length;\n      this.activeTags = list.filter((item) => item.fixTs && Date.now() - item.fixTs < QUIET_MS).length;\n      \n      const batteries = list.map((item) => item.battery).filter((b) => b != null && !isNaN(b));\n      if (batteries.length > 0) {\n        const sum = batteries.reduce((acc, val) => acc + val, 0);\n        this.avgBattery = sum / batteries.length;\n        if (this.avgBattery < ALERT_V) {\n          this.batteryTone = 'crit';\n          this.batteryHealthLabel = 'Critical Low';\n        } else if (this.avgBattery < WATCH_V) {\n          this.batteryTone = 'warn';\n          this.batteryHealthLabel = 'Moderate';\n        } else {\n          this.batteryTone = 'ok';\n          this.batteryHealthLabel = 'Normal Power';\n        }\n      } else {\n        this.avgBattery = null;\n        this.batteryTone = 'ok';\n        this.batteryHealthLabel = 'Waiting for data';\n      }\n      ctx.detectChanges();\n    }\n  }\n}, true).subscribe((sub) => { allSubId = sub.id; });\n\nctx.subscriptionApi.createSubscription({\n  type: 'latest',\n  datasources: [{\n    type: 'entity',\n    entityAliasId: ctx.aliasController.getEntityAliasId('Marine Wildlife'),\n    filterId: 'a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a01',\n    dataKeys: [{ type: 'attribute', name: 'active', settings: {} }]\n  }],\n  callbacks: {\n    onDataUpdated: (sub) => {\n      const ids = new Set();\n      for (const e of sub.data || []) {\n        ids.add(e.datasource.entityId);\n      }\n      this.marineCount = ids.size;\n      ctx.detectChanges();\n    }\n  }\n}, true).subscribe((sub) => { marineSubId = sub.id; });\n\nctx.subscriptionApi.createSubscription({\n  type: 'latest',\n  datasources: [{\n    type: 'entity',\n    entityAliasId: ctx.aliasController.getEntityAliasId('Land & Avian Wildlife'),\n    filterId: 'a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a02',\n    dataKeys: [{ type: 'attribute', name: 'active', settings: {} }]\n  }],\n  callbacks: {\n    onDataUpdated: (sub) => {\n      const ids = new Set();\n      for (const e of sub.data || []) {\n        ids.add(e.datasource.entityId);\n      }\n      this.landAvianCount = ids.size;\n      ctx.detectChanges();\n    }\n  }\n}, true).subscribe((sub) => { landAvianSubId = sub.id; });\n\nctx.registerDestroyCallback(() => {\n  if (allSubId) ctx.subscriptionApi.removeSubscription(allSubId);\n  if (marineSubId) ctx.subscriptionApi.removeSubscription(marineSubId);\n  if (landAvianSubId) ctx.subscriptionApi.removeSubscription(landAvianSubId);\n});",
+                  "resources": []
+                },
+                "actions": {}
+              },
+              "outerMargin": true,
+              "margin": 10
+            }
+          }
+        }
+      },
+      "all_wildlife_view": {
+        "name": "All Wildlife View",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "092c8692-510a-4342-9534-9313fe1d709f": {
+                "sizeX": 14,
+                "sizeY": 10,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 7
+              },
+              "77270673-7b06-4436-b490-38151da05eb7": {
+                "sizeX": 10,
+                "sizeY": 10,
+                "row": 0,
+                "col": 14,
+                "mobileHeight": 7
+              },
+              "3dc1df55-4e25-4fd1-9ce4-b904b1349f5c": {
+                "sizeX": 12,
+                "sizeY": 8,
+                "row": 10,
+                "col": 0,
+                "mobileHeight": 6
+              },
+              "0079178c-6234-4994-b5aa-f5f2a8f7961c": {
+                "sizeX": 12,
+                "sizeY": 8,
+                "row": 10,
+                "col": 12,
+                "mobileHeight": 7
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": false,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            },
+            "breakpoints": {
+              "md": {
+                "gridSettings": {
+                  "layoutType": "default",
+                  "backgroundColor": "rgba(0,0,0,0)",
+                  "columns": 24,
+                  "margin": 10,
+                  "outerMargin": false,
+                  "backgroundSizeMode": "100%",
+                  "autoFillHeight": false,
+                  "mobileAutoFillHeight": false,
+                  "mobileRowHeight": 70,
+                  "viewFormat": "list",
+                  "rowHeight": 70
+                },
+                "widgets": {
+                  "092c8692-510a-4342-9534-9313fe1d709f": {
+                    "sizeX": 14,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 0,
+                    "mobileHeight": 7,
+                    "mobileOrder": 0
+                  },
+                  "77270673-7b06-4436-b490-38151da05eb7": {
+                    "sizeX": 10,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 14,
+                    "mobileHeight": 7,
+                    "mobileOrder": 1
+                  },
+                  "3dc1df55-4e25-4fd1-9ce4-b904b1349f5c": {
+                    "sizeX": 12,
+                    "sizeY": 8,
+                    "row": 10,
+                    "col": 0
+                  },
+                  "0079178c-6234-4994-b5aa-f5f2a8f7961c": {
+                    "sizeX": 12,
+                    "sizeY": 8,
+                    "row": 18,
+                    "col": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "marine_wildlife_view": {
+        "name": "Marine Wildlife View",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "57bae58c-266c-49e2-b8ae-3dfe67853fac": {
+                "sizeX": 14,
+                "sizeY": 10,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 7
+              },
+              "f4935c69-773c-4669-af37-3d42e5bf5c37": {
+                "sizeX": 10,
+                "sizeY": 10,
+                "row": 0,
+                "col": 14,
+                "mobileHeight": 7
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            },
+            "breakpoints": {
+              "md": {
+                "gridSettings": {
+                  "layoutType": "default",
+                  "backgroundColor": "rgba(0,0,0,0)",
+                  "columns": 24,
+                  "margin": 10,
+                  "outerMargin": false,
+                  "backgroundSizeMode": "100%",
+                  "autoFillHeight": false,
+                  "mobileAutoFillHeight": false,
+                  "mobileRowHeight": 70,
+                  "viewFormat": "list",
+                  "rowHeight": 70
+                },
+                "widgets": {
+                  "57bae58c-266c-49e2-b8ae-3dfe67853fac": {
+                    "sizeX": 14,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 0,
+                    "mobileHeight": 7,
+                    "mobileOrder": 0
+                  },
+                  "f4935c69-773c-4669-af37-3d42e5bf5c37": {
+                    "sizeX": 10,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 14,
+                    "mobileHeight": 7,
+                    "mobileOrder": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "land___avian_view": {
+        "name": "Land & Avian View",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "a65d2273-97ec-4a60-a17e-c194587c426b": {
+                "sizeX": 14,
+                "sizeY": 10,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 7
+              },
+              "1dc48a95-4b5c-4784-b055-a3c14c58eb63": {
+                "sizeX": 10,
+                "sizeY": 10,
+                "row": 0,
+                "col": 14,
+                "mobileHeight": 7
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            },
+            "breakpoints": {
+              "md": {
+                "gridSettings": {
+                  "layoutType": "default",
+                  "backgroundColor": "rgba(0,0,0,0)",
+                  "columns": 24,
+                  "margin": 10,
+                  "outerMargin": false,
+                  "backgroundSizeMode": "100%",
+                  "autoFillHeight": false,
+                  "mobileAutoFillHeight": false,
+                  "mobileRowHeight": 70,
+                  "viewFormat": "list",
+                  "rowHeight": 70
+                },
+                "widgets": {
+                  "a65d2273-97ec-4a60-a17e-c194587c426b": {
+                    "sizeX": 14,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 0,
+                    "mobileHeight": 7,
+                    "mobileOrder": 0
+                  },
+                  "1dc48a95-4b5c-4784-b055-a3c14c58eb63": {
+                    "sizeX": 10,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 14,
+                    "mobileHeight": 7,
+                    "mobileOrder": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "animal_trajectory": {
+        "name": "Animal Trajectory",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {
+              "d7c3e792-474c-4f42-8fb8-bf88fa173fec": {
+                "sizeX": 15,
+                "sizeY": 10,
+                "row": 0,
+                "col": 0,
+                "mobileHeight": 7
+              },
+              "cbaebaa7-ed46-4db3-a97b-b6707ca31664": {
+                "sizeX": 9,
+                "sizeY": 10,
+                "row": 0,
+                "col": 15,
+                "mobileHeight": 7
+              }
+            },
+            "gridSettings": {
+              "layoutType": "default",
+              "backgroundColor": "rgba(0,0,0,0)",
+              "columns": 24,
+              "margin": 10,
+              "outerMargin": false,
+              "backgroundSizeMode": "100%",
+              "autoFillHeight": true,
+              "mobileAutoFillHeight": false,
+              "mobileRowHeight": 70
+            },
+            "breakpoints": {
+              "md": {
+                "gridSettings": {
+                  "layoutType": "default",
+                  "backgroundColor": "rgba(0,0,0,0)",
+                  "columns": 24,
+                  "margin": 10,
+                  "outerMargin": false,
+                  "backgroundSizeMode": "100%",
+                  "autoFillHeight": false,
+                  "mobileAutoFillHeight": false,
+                  "mobileRowHeight": 70,
+                  "viewFormat": "list",
+                  "rowHeight": 70
+                },
+                "widgets": {
+                  "d7c3e792-474c-4f42-8fb8-bf88fa173fec": {
+                    "sizeX": 15,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 0,
+                    "mobileHeight": 7,
+                    "mobileOrder": 0
+                  },
+                  "cbaebaa7-ed46-4db3-a97b-b6707ca31664": {
+                    "sizeX": 9,
+                    "sizeY": 10,
+                    "row": 0,
+                    "col": 15,
+                    "mobileHeight": 7,
+                    "mobileOrder": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "animal_details": {
+        "name": "Animal Details",
+        "root": false,
+        "layouts": {
+          "main": {
+            "widgets": {},
+            "gridSettings": {
+              "layoutType": "html",
+              "htmlPageConfig": {
+                "settings": {
+                  "type": "ANGULAR",
+                  "html": "<div class=\"animal-detail\">\n  <header class=\"detail-header\">\n    <div class=\"detail-header__left\">\n      <button type=\"button\" class=\"back-btn\" (click)=\"goBack()\" title=\"Return to overview\">\n        <tb-icon>arrow_back</tb-icon>\n      </button>\n      <div class=\"detail-header__titles\">\n        <div class=\"detail-header__main\">\n          <h1 class=\"detail-header__name\">{{ entityName || 'Loading Subject...' }}</h1>\n          <span class=\"status-chip\" [class.status-chip--active]=\"active === true\" [class.status-chip--inactive]=\"active === false\">\n            {{ active === true ? 'Reporting' : (active === false ? 'Quiet' : '—') }}\n          </span>\n        </div>\n        <div class=\"detail-header__sub\">\n          <span class=\"species-badge\"><tb-icon>mdi:paw</tb-icon> {{ species || 'Species —' }}</span>\n          <span class=\"code-badge\">Subject: {{ animal || '—' }}</span>\n          @if (lastSeenTs) {\n            <span class=\"updated-label\" [attr.title]=\"lastSeenTs | date:'medium'\">Last fix {{ lastSeenAgo }}</span>\n          }\n        </div>\n      </div>\n    </div>\n  </header>\n\n  <section class=\"metadata-strip\">\n    <div class=\"meta-item\">\n      <span class=\"meta-item__label\">Tag Number</span>\n      <span class=\"meta-item__val\">{{ tag || '—' }}</span>\n    </div>\n    <div class=\"meta-item\">\n      <span class=\"meta-item__label\">Transmitter Vendor</span>\n      <span class=\"meta-item__val\">{{ vendor || '—' }}</span>\n    </div>\n    <div class=\"meta-item meta-item--wide\">\n      <span class=\"meta-item__label\">Study Title</span>\n      <span class=\"meta-item__val\" [attr.title]=\"study_title\">{{ study_title || study || '—' }}</span>\n    </div>\n    <div class=\"meta-item\">\n      <span class=\"meta-item__label\">Deployment Date</span>\n      <span class=\"meta-item__val\">{{ deploy_on ? (deploy_on | date:'mediumDate') : '—' }}</span>\n    </div>\n  </section>\n\n  <section class=\"tiles-grid\">\n    <div class=\"card-tile\">\n      <div class=\"card-tile__top\">\n        <div class=\"card-tile__icon\"><tb-icon>mdi:crosshairs-gps</tb-icon></div>\n        <span class=\"card-tile__title\">Current Position</span>\n      </div>\n      <div class=\"card-tile__content\">\n        @if (lat !== null && lon !== null) {\n          <div class=\"pos-value\">{{ lat | number:'1.4-4' }}°, {{ lon | number:'1.4-4' }}°</div>\n        } @else {\n          <div class=\"pos-value pos-value--empty\">—</div>\n        }\n        <span class=\"card-tile__caption\">Decimal Degrees (WGS84)</span>\n      </div>\n    </div>\n\n    <div class=\"card-tile\">\n      <div class=\"card-tile__top\">\n        <div class=\"card-tile__icon\"><tb-icon>mdi:target</tb-icon></div>\n        <span class=\"card-tile__title\">Fix Error Margin</span>\n      </div>\n      <div class=\"card-tile__content\">\n        <div class=\"metric-value\">\n          {{ loc_error_m !== null ? (loc_error_m | number:'1.0-1') : '—' }}\n          @if (loc_error_m !== null) { <small>m</small> }\n        </div>\n        <span class=\"card-tile__caption\">Estimated spatial radius</span>\n      </div>\n    </div>\n\n    <div class=\"card-tile\">\n      <div class=\"card-tile__top\">\n        <div class=\"card-tile__icon\"><tb-icon>mdi:satellite-variant</tb-icon></div>\n        <span class=\"card-tile__title\">Argos Quality Class</span>\n      </div>\n      <div class=\"card-tile__content\">\n        <div class=\"class-badge\">{{ loc_quality || '—' }}</div>\n        <span class=\"card-tile__caption\">Telemetry fix location quality</span>\n      </div>\n    </div>\n\n    <div class=\"card-tile\">\n      <div class=\"card-tile__top\">\n        <div class=\"card-tile__icon\"><tb-icon>mdi:shield-check-outline</tb-icon></div>\n        <span class=\"card-tile__title\">Sensor &amp; QC</span>\n      </div>\n      <div class=\"card-tile__content\">\n        <div class=\"qc-row\">\n          <span class=\"qc-tag\">{{ sensor_type || 'Sensor —' }}</span>\n          <span class=\"qc-flag\">QC: {{ qc_flags !== null ? qc_flags : 'None' }}</span>\n        </div>\n        <span class=\"card-tile__caption\">Sensor payload &amp; data validation</span>\n      </div>\n    </div>\n  </section>\n\n  <section class=\"trajectory-section\">\n    <div class=\"trajectory-section__header\">\n      <h2 class=\"trajectory-section__title\">\n        <tb-icon>mdi:map-marker-path</tb-icon> Trajectory Replay &amp; Movement History\n      </h2>\n    <div class=\"tb-ai-shared-range tb-ai-shared-range--title\" data-tb-ai-time-range=\"animal_trajectory\"></div></div>\n    <div class=\"trajectory-embed-wrapper\">\n      <tb-dashboard-state [ctx]=\"ctx\" stateId=\"animal_trajectory\" [syncParentStateParams]=\"true\"></tb-dashboard-state>\n    </div>\n  </section>\n</div>",
+                  "css": "/* tb-ai-palette */ .animal-detail { --canvas: var(--tb-ai-canvas, #F7F8FA); --surface: var(--tb-ai-surface, #FFFFFF); --text: var(--tb-ai-text, rgba(0,0,0,0.87)); --text-secondary: var(--tb-ai-text-secondary, rgba(0,0,0,0.54)); --border: var(--tb-ai-border, rgba(0,0,0,0.12)); --primary: var(--tb-ai-primary, var(--tb-primary-500, #00695C)); --on-primary: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)); --accent: var(--tb-ai-accent, var(--tb-accent-500, #FF5722)); }\ntb-icon {\n  width: 1em;\n  height: 1em;\n  min-width: 1em;\n  min-height: 1em;\n  font-size: 24px;\n  line-height: 1;\n}\n\n.animal-detail {\n  --tb-ai-font: 'Inter',sans-serif;\n  font-family: var(--tb-ai-font);\n  --tb-ai-card-border: 1px solid var(--border);\n  --tb-ai-card-radius: 10px;\n  --tb-ai-card-shadow: 0 1px 3px rgba(0,0,0,0.05);\n  --tb-ai-card-padding: 16px;\n  --tb-ai-card-title-size: 13px;\n  --tb-ai-card-title-weight: 600;\n  --tb-ai-card-title-color: var(--text);\n  --tb-ai-card-title-line-height: 18px;\n  --tb-ai-table-header-size: 11px;\n  --tb-ai-table-header-weight: 600;\n  --tb-ai-table-header-color: var(--text-secondary);\n  --tb-ai-table-cell-size: 13px;\n  --tb-ai-table-cell-weight: 400;\n  --tb-ai-table-cell-color: var(--text);\n  --tb-ai-table-divider-color: var(--border);\n  height: 100%;\n  box-sizing: border-box;\n  display: flex;\n  flex-direction: column;\n  gap: 16px;\n  padding: 20px;\n  background: var(--canvas);\n  color: var(--text);\n  overflow-y: auto;\n}\n\n.detail-header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between;\n  gap: 16px; flex-wrap: wrap;\n}\n\n.detail-header__left {\n  display: flex;\n  align-items: center;\n  gap: 14px;\n}\n\n.back-btn {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 40px;\n  height: 40px;\n  border-radius: 10px;\n  border: 1px solid var(--border);\n  background: var(--surface);\n  color: var(--text);\n  cursor: pointer;\n  transition: all .15s ease;\n}\n\n.back-btn:hover {\n  background: color-mix(in srgb,var(--primary) 10%,var(--surface));\n  border-color: var(--primary);\n  color: var(--primary);\n}\n\n.detail-header__titles {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.detail-header__main {\n  display: flex;\n  align-items: center;\n  gap: 12px;\n}\n\n.detail-header__name {\n  margin: 0;\n  font-size: 22px;\n  font-weight: 700;\n  color: var(--text);\n  letter-spacing: -.01em;\n}\n\n.status-chip {\n  padding: 2px 10px;\n  border-radius: 999px;\n  font-size: 11px;\n  font-weight: 600;\n  border: 1px solid var(--border);\n  background: color-mix(in srgb,var(--text) 8%,transparent);\n  color: var(--text-secondary); white-space: nowrap; flex: none;\n}\n\n.status-chip--active {\n  background: color-mix(in srgb,#10B981 15%,transparent);\n  color: #10B981;\n  border-color: color-mix(in srgb,#10B981 30%,transparent);\n}\n\n.status-chip--inactive {\n  background: color-mix(in srgb,#EF4444 15%,transparent);\n  color: #EF4444;\n  border-color: color-mix(in srgb,#EF4444 30%,transparent);\n}\n\n.detail-header__sub {\n  display: flex;\n  align-items: center;\n  flex-wrap: wrap;\n  gap: 10px;\n  font-size: 12px;\n  color: var(--text-secondary);\n}\n\n.species-badge {\n  display: inline-flex;\n  align-items: center;\n  gap: 4px;\n  font-weight: 500;\n  color: var(--primary);\n}\n\n.species-badge tb-icon {\n  font-size: 15px;\n}\n\n.code-badge {\n  font-weight: 500;\n}\n\n.updated-label {\n  color: var(--text-secondary);\n  opacity: .85;\n}\n\n.metadata-strip {\n  display: flex;\n  flex-wrap: wrap;\n  gap: 12px 24px;\n  padding: 12px 18px;\n  border: var(--tb-ai-card-border);\n  border-radius: var(--tb-ai-card-radius);\n  background: var(--surface);\n  box-shadow: var(--tb-ai-card-shadow);\n}\n\n.meta-item {\n  display: flex;\n  flex-direction: column;\n  gap: 2px;\n  min-width: 120px;\n}\n\n.meta-item--wide {\n  flex: 1;\n  min-width: 200px;\n}\n\n.meta-item__label {\n  font-size: 10px;\n  font-weight: 600;\n  text-transform: uppercase;\n  letter-spacing: .05em;\n  color: var(--text-secondary);\n}\n\n.meta-item__val {\n  font-size: 13px;\n  font-weight: 500;\n  color: var(--text);\n  white-space: nowrap;\n  overflow: hidden;\n  text-overflow: ellipsis;\n}\n\n.tiles-grid {\n  display: grid;\n  grid-template-columns: repeat(auto-fit,minmax(200px,1fr));\n  gap: 14px;\n}\n\n.card-tile {\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  padding: var(--tb-ai-card-padding);\n  background: var(--surface);\n  border: var(--tb-ai-card-border);\n  border-radius: var(--tb-ai-card-radius);\n  box-shadow: var(--tb-ai-card-shadow);\n}\n\n.card-tile__top {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n}\n\n.card-tile__icon {\n  display: inline-flex;\n  align-items: center;\n  justify-content: center;\n  width: 28px;\n  height: 28px;\n  border-radius: 8px;\n  background: color-mix(in srgb,var(--primary) 12%,transparent);\n  color: var(--primary);\n}\n\n.card-tile__icon tb-icon {\n  font-size: 18px;\n}\n\n.card-tile__title {\n  font-size: 11px;\n  font-weight: 600;\n  text-transform: uppercase;\n  letter-spacing: .04em;\n  color: var(--text-secondary);\n}\n\n.card-tile__content {\n  display: flex;\n  flex-direction: column;\n  gap: 4px;\n}\n\n.pos-value {\n  font-size: 18px;\n  font-weight: 700;\n  color: var(--text);\n  font-variant-numeric: tabular-nums;\n}\n\n.pos-value--empty {\n  color: var(--text-secondary);\n}\n\n.metric-value {\n  font-size: 24px;\n  font-weight: 700;\n  color: var(--text);\n  font-variant-numeric: tabular-nums;\n}\n\n.metric-value small {\n  margin-left: 3px;\n  font-size: 13px;\n  font-weight: 500;\n  color: var(--text-secondary);\n}\n\n.class-badge {\n  display: inline-block;\n  align-self: flex-start;\n  padding: 3px 12px;\n  border-radius: 6px;\n  font-size: 18px;\n  font-weight: 700;\n  letter-spacing: .03em;\n  background: color-mix(in srgb,var(--primary) 12%,transparent);\n  color: var(--primary);\n}\n\n.qc-row {\n  display: flex;\n  align-items: center;\n  gap: 8px;\n  flex-wrap: wrap;\n}\n\n.qc-tag {\n  font-size: 13px;\n  font-weight: 600;\n  color: var(--text);\n}\n\n.qc-flag {\n  padding: 2px 8px;\n  border-radius: 4px;\n  font-size: 11px;\n  background: color-mix(in srgb,var(--text) 8%,transparent);\n  color: var(--text-secondary);\n}\n\n.card-tile__caption {\n  font-size: 11px;\n  color: var(--text-secondary);\n}\n\n.trajectory-section {\n  flex: 1;\n  display: flex;\n  flex-direction: column;\n  gap: 10px;\n  min-height: 550px;\n}\n\n.trajectory-section__header {\n  display: flex;\n  align-items: center;\n  justify-content: space-between; flex-wrap: wrap;\n}\n\n.trajectory-section__title {\n  margin: 0;\n  font-size: 15px;\n  font-weight: 600;\n  display: inline-flex;\n  align-items: center;\n  gap: 8px;\n  color: var(--text);\n}\n\n.trajectory-section__title tb-icon {\n  font-size: 20px;\n  color: var(--primary);\n}\n\n.trajectory-embed-wrapper {\n  flex: 1;\n  height: 100%;\n  min-height: 500px;\n  border-radius: var(--tb-ai-card-radius);\n  overflow: hidden;\n}\n\n.trajectory-embed-wrapper tb-dashboard-state {\n  display: block;\n  width: 100%;\n  height: 100%;\n}\n\n/* tb-ai-shared-range */\n:has(> .tb-ai-shared-range--title) { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }\n.tb-ai-shared-range--title { margin-left: auto; }\n:has(> .tb-ai-shared-range--embed) { display: flex; flex-direction: column; }\n.tb-ai-shared-range--embed { align-self: flex-end; flex: none; margin-bottom: 8px; }\n:has(> .tb-ai-shared-range--embed) > tb-dashboard-state { flex: 1 1 auto; min-height: 0; height: auto; }\n\n/* tb-ai-whole-sections */\n.animal-detail > * { flex-shrink: 0; }\n\n/* tb-ai-heading-lines */\n.detail-header__name { line-height: 1.2; }\n.trajectory-section__title { line-height: 1.2; }\n\n/* tb-ai-responsive */\n@media (max-width: 1279px) {\n  .trajectory-embed-wrapper:has(> tb-dashboard-state[stateid=\"animal_trajectory\"]) { height: 1130px; min-height: 1130px; }\n}",
+                  "js": "(function tbAiTimeRanges(ctx) {\n  var api = window.tbAiTimeRanges;\n  if (!api || api.version !== 7) {\n    if (api) { api.sync = api.schedule = function () {}; }\n    api = window.tbAiTimeRanges = { version: 7, contexts: [], timer: null };\n    var MAX_BUCKETS = 500;\n    var style = document.createElement('style');\n    style.textContent = [\n      '.tb-ai-range { display: inline-flex; align-items: center; flex: none; gap: 2px; padding: 3px; border-radius: 10px;',\n      '  max-width: 100%; box-sizing: border-box; overflow-x: auto; scrollbar-width: thin;',\n      '  text-transform: none; letter-spacing: normal;',\n      '  background: color-mix(in srgb, var(--tb-ai-text, rgba(0, 0, 0, 0.87)) 6%, transparent); }',\n      '.tb-ai-range__btn { min-width: 40px; padding: 3px 10px; border: none; border-radius: 7px; background: transparent;',\n      '  color: var(--tb-ai-text-secondary, rgba(0, 0, 0, 0.54)); font: inherit; font-size: 12px; font-weight: 500;',\n      '  line-height: 18px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }',\n      '.tb-ai-range__btn:hover { color: var(--tb-ai-text, rgba(0, 0, 0, 0.87)); }',\n      '.tb-ai-range__btn--active, .tb-ai-range__btn--active:hover { background: var(--tb-ai-primary, var(--tb-primary-500, #00695C));',\n      '  color: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)); }',\n      '.tb-ai-range > * { flex: none; }',\n      '.tb-ai-range--widget { margin-top: 6px; }',\n      '.tb-widget-title:has(.tb-ai-range--widget) { min-width: 0 !important; max-height: none !important; overflow: visible !important; }',\n      '.tb-ai-range__custom { display: inline-flex; align-items: center; min-width: 0; }',\n      '.tb-ai-range__custom .tb-timewindow { display: inline-flex !important; align-items: center; gap: 4px; margin: 0 !important;',\n      '  padding: 3px 10px !important; border-radius: 7px; cursor: pointer; transition: background 0.15s ease, color 0.15s ease;',\n      '  color: var(--tb-ai-text-secondary, rgba(0, 0, 0, 0.54)) !important; font-size: 12px !important; font-weight: 500 !important;',\n      '  line-height: 18px !important; }',\n      '.tb-ai-range__custom .tb-timewindow:hover { color: var(--tb-ai-text, rgba(0, 0, 0, 0.87)) !important; }',\n      '.tb-ai-range__custom tb-icon { font-size: 16px !important; width: 16px !important; height: 16px !important;',\n      '  min-width: 16px; line-height: 16px !important; color: inherit !important; }',\n      '.tb-ai-range__custom .tb-timewindow-label { font: inherit !important; color: inherit !important; max-width: 220px;',\n      '  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }',\n      '.tb-ai-range__custom:not(.tb-ai-range__custom--active) .tb-timewindow-label { display: none !important; }',\n      '.tb-ai-range__custom:not(.tb-ai-range__custom--active) .tb-timewindow::after { content: \"Custom\"; }',\n      '.tb-ai-range__custom--active .tb-timewindow, .tb-ai-range__custom--active .tb-timewindow:hover {',\n      '  background: var(--tb-ai-primary, var(--tb-primary-500, #00695C));',\n      '  color: var(--tb-ai-on-primary, var(--tb-primary-contrast-500, #FFFFFF)) !important; }',\n      '[data-tb-ai-time-range]:empty { display: none; }',\n      '*:has(> [data-tb-ai-time-range]:not(:empty)) { flex-wrap: wrap !important; row-gap: 8px; overflow-x: visible !important; }',\n      '*:has(> [data-tb-ai-time-range]:not(:empty)) > :not([data-tb-ai-time-range]) { min-width: 0; max-width: 100%;',\n      '  overflow-x: auto; scrollbar-width: thin; }'\n    ].join('\\n');\n    document.head.appendChild(style);\n    var QUICK = {\n      CURRENT_HOUR: ['This hour', 1], CURRENT_DAY: ['Today', 24], CURRENT_DAY_SO_FAR: ['Today', 24],\n      YESTERDAY: ['Yesterday', 24], DAY_BEFORE_YESTERDAY: ['Day before', 24], THIS_DAY_LAST_WEEK: ['Day last week', 24],\n      CURRENT_WEEK: ['This week', 168], CURRENT_WEEK_ISO: ['This week', 168],\n      CURRENT_WEEK_SO_FAR: ['Week to date', 168], CURRENT_WEEK_ISO_SO_FAR: ['Week to date', 168],\n      PREVIOUS_WEEK: ['Last week', 168], PREVIOUS_WEEK_ISO: ['Last week', 168],\n      CURRENT_MONTH: ['This month', 744], CURRENT_MONTH_SO_FAR: ['Month to date', 744], PREVIOUS_MONTH: ['Last month', 744],\n      CURRENT_QUARTER: ['This quarter', 2208], CURRENT_QUARTER_SO_FAR: ['Quarter to date', 2208], PREVIOUS_QUARTER: ['Last quarter', 2208],\n      CURRENT_HALF_YEAR: ['This half-year', 4392], CURRENT_HALF_YEAR_SO_FAR: ['Half-year to date', 4392], PREVIOUS_HALF_YEAR: ['Last half-year', 4392],\n      CURRENT_YEAR: ['This year', 8760], CURRENT_YEAR_SO_FAR: ['Year to date', 8760], PREVIOUS_YEAR: ['Last year', 8760]\n    };\n    var label = function (key) {\n      if (QUICK[key]) { return QUICK[key][0]; }\n      var ms = Number(key);\n      var minute = 60000, hour = 3600000, day = 86400000, year = 365 * day;\n      if (ms % year === 0) { return (ms / year) + 'y'; }\n      if (ms % day === 0 && ms > day) { return (ms / day) + 'd'; }\n      if (ms % hour === 0) { return (ms / hour) + 'h'; }\n      return Math.max(1, Math.round(ms / minute)) + 'm';\n    };\n    var spanMs = function (key) {\n      return QUICK[key] ? QUICK[key][1] * 3600000 : Number(key);\n    };\n    var order = function (a, b) {\n      var quickA = QUICK[a] ? 1 : 0, quickB = QUICK[b] ? 1 : 0;\n      if (quickA !== quickB) { return quickA - quickB; }\n      if (spanMs(a) !== spanMs(b)) { return spanMs(a) - spanMs(b); }\n      var pastA = quickA && a.indexOf('CURRENT_') !== 0 ? 1 : 0, pastB = quickB && b.indexOf('CURRENT_') !== 0 ? 1 : 0;\n      return pastA - pastB || (a < b ? -1 : a > b ? 1 : 0);\n    };\n    var rootView = function () {\n      for (var i = api.contexts.length - 1; i >= 0; i--) {\n        var context = api.contexts[i];\n        var ref = context.changeDetectorValue || context.containerChangeDetectorValue;\n        if (ref && ref._lView) { return ref._lView; }\n      }\n      return null;\n    };\n    var widgets = function () {\n      var found = [];\n      var seen = new Set();\n      var stack = [rootView()];\n      while (stack.length) {\n        var node = stack.pop();\n        if (!Array.isArray(node) || seen.has(node)) { continue; }\n        seen.add(node);\n        for (var i = 0; i < node.length; i++) {\n          var item = node[i];\n          if (Array.isArray(item)) {\n            stack.push(item);\n          } else if (item && typeof item.onTimewindowChanged === 'function' && item.widget && item.widgetContext\n              && item.elementRef && found.indexOf(item) < 0) {\n            found.push(item);\n          }\n        }\n      }\n      return found;\n    };\n    var ranges = function (widget) {\n      var config = widget.widget.config || {};\n      var tw = config.useDashboardTimewindow === false && config.timewindow;\n      if (!tw) { return null; }\n      var realtime = (tw.realtime && tw.realtime.advancedParams) || {};\n      var history = (tw.history && tw.history.advancedParams) || {};\n      var options = [];\n      var add = function (key) {\n        key = String(key);\n        if ((QUICK[key] || Number(key) > 0) && options.indexOf(key) < 0) { options.push(key); }\n      };\n      if (Array.isArray(config.tbAiTimeRanges) && config.tbAiTimeRanges.length) {\n        config.tbAiTimeRanges.forEach(add);\n      } else {\n        (realtime.allowedLastIntervals || []).forEach(add);\n        (realtime.allowedQuickIntervals || []).concat(history.allowedQuickIntervals || []).forEach(add);\n      }\n      options.sort(order);\n      return options.length > 1 ? options : null;\n    };\n    var current = function (widget) {\n      var tw = widget.widget.config.timewindow || {};\n      if (tw.selectedTab === 1) {\n        var history = tw.history || {};\n        return history.historyType === 2 ? history.quickInterval : 'custom';\n      }\n      var realtime = tw.realtime || {};\n      if (realtime.realtimeType === 1) { return realtime.quickInterval; }\n      return realtime.realtimeType === 0 || realtime.realtimeType === undefined ? String(realtime.timewindowMs) : 'custom';\n    };\n    var bucket = function (window, key, configName) {\n      var params = window.advancedParams || {};\n      var agg = params[configName] && params[configName][key];\n      return Math.max((agg && agg.defaultAggInterval) || 1000, Math.ceil(spanMs(key) / MAX_BUCKETS));\n    };\n    var clone = function (value) {\n      return value === undefined ? undefined : JSON.parse(JSON.stringify(value));\n    };\n    var remember = function (widget) {\n      if (!widget.tbAiOwn) {\n        var own = widget.widget.config.timewindow || {};\n        widget.tbAiOwn = { aggregation: clone(own.aggregation), window: clone(own.realtime), history: clone(own.history) };\n      }\n    };\n    var spanOf = function (tw) {\n      if (tw.selectedTab === 1) {\n        var history = tw.history || {};\n        if (history.historyType === 2) { return spanMs(history.quickInterval); }\n        if (history.historyType === 1 && history.fixedTimewindow) {\n          return history.fixedTimewindow.endTimeMs - history.fixedTimewindow.startTimeMs;\n        }\n        return history.timewindowMs || 0;\n      }\n      var realtime = tw.realtime || {};\n      return realtime.realtimeType === 1 ? spanMs(realtime.quickInterval) : realtime.timewindowMs || 0;\n    };\n    var ownParams = function (widget, tw) {\n      [['realtime', widget.tbAiOwn.window], ['history', widget.tbAiOwn.history]].forEach(function (pair) {\n        if (pair[1] && pair[1].advancedParams) {\n          tw[pair[0]] = Object.assign({}, tw[pair[0]], { advancedParams: clone(pair[1].advancedParams) });\n        }\n      });\n    };\n    var customBucket = function (widget, tw) {\n      var span = spanOf(tw);\n      var config = (((widget.tbAiOwn.window || {}).advancedParams) || {}).lastAggIntervalsConfig || {};\n      var keys = Object.keys(config).map(Number).filter(function (ms) { return ms > 0; }).sort(function (a, b) { return a - b; });\n      var preset = keys.filter(function (ms) { return ms >= span; })[0] || keys[keys.length - 1];\n      var bucket = preset ? config[String(preset)].defaultAggInterval : 0;\n      return Math.max(Math.min(bucket || 0, Math.floor(span / 2)), Math.ceil(span / MAX_BUCKETS), 1000);\n    };\n    var apply = function (widget, key) {\n      remember(widget);\n      var tw = JSON.parse(JSON.stringify(widget.widget.config.timewindow || {}));\n      if (widget.tbAiOwn.aggregation) { tw.aggregation = clone(widget.tbAiOwn.aggregation); }\n      ownParams(widget, tw);\n      if (!QUICK[key]) {\n        tw.selectedTab = 0;\n        tw.realtime = Object.assign({}, tw.realtime, { realtimeType: 0, timewindowMs: Number(key) });\n        tw.realtime.interval = bucket(tw.realtime, key, 'lastAggIntervalsConfig');\n      } else if (key.indexOf('CURRENT_') === 0) {\n        tw.selectedTab = 0;\n        tw.realtime = Object.assign({}, tw.realtime, { realtimeType: 1, quickInterval: key });\n        tw.realtime.interval = bucket(tw.realtime, key, 'quickAggIntervalsConfig');\n      } else {\n        tw.selectedTab = 1;\n        tw.history = Object.assign({}, tw.history, { historyType: 2, quickInterval: key });\n        tw.history.interval = bucket(tw.history, key, 'quickAggIntervalsConfig');\n      }\n      widget.widget.config.timewindow = tw;\n      widget.onTimewindowChanged(tw);\n    };\n    var anchorOf = function (widget) {\n      if (widget.tbAiAnchor && widget.tbAiAnchor.isConnected) { return widget.tbAiAnchor; }\n      var element = widget.elementRef.nativeElement;\n      var container = element.closest('tb-widget-container') || element.parentElement;\n      widget.tbAiAnchor = container && container.querySelector('tb-timewindow');\n      return widget.tbAiAnchor;\n    };\n    var hide = function (anchor) {\n      var control = anchor.parentElement;\n      if (control && control.classList.contains('tb-ai-range')) {\n        control.insertAdjacentElement('beforebegin', anchor);\n        if (control.classList.contains('tb-ai-range--widget')) { control.remove(); }\n      }\n      anchor.classList.remove('tb-ai-range__custom', 'tb-ai-range__custom--active');\n      anchor.style.display = 'none';\n    };\n    var render = function (control, targets, options, anchor) {\n      control.tbAiRangeWidgets = targets;\n      var active = current(targets[0]);\n      var custom = options.indexOf(active) < 0;\n      if (anchor) {\n        anchor.style.display = '';\n        anchor.classList.add('tb-ai-range__custom');\n        anchor.classList.toggle('tb-ai-range__custom--active', custom);\n        if (anchor.parentElement !== control || control.lastElementChild !== anchor) { control.appendChild(anchor); }\n      }\n      var key = options.join(',') + '|' + active;\n      if (control.getAttribute('data-key') === key) { return; }\n      control.setAttribute('data-key', key);\n      control.querySelectorAll('.tb-ai-range__btn').forEach(function (button) { button.remove(); });\n      options.forEach(function (key) {\n        var button = document.createElement('button');\n        button.type = 'button';\n        button.className = 'tb-ai-range__btn' + (key === active ? ' tb-ai-range__btn--active' : '');\n        button.setAttribute('data-range', key);\n        button.textContent = label(key);\n        control.insertBefore(button, anchor && anchor.parentElement === control ? anchor : null);\n      });\n    };\n    var follow = function (marker, members) {\n      members.forEach(remember);\n      var leader = JSON.stringify(members[0].widget.config.timewindow || {});\n      if (marker.tbAiLeader !== undefined && marker.tbAiLeader !== leader) {\n        members.slice(1).forEach(function (widget) {\n          var tw = JSON.parse(leader);\n          var own = widget.tbAiOwn.aggregation;\n          ownParams(widget, tw);\n          if (own) {\n            tw.aggregation = clone(own);\n            var window = tw.selectedTab === 1 ? tw.history : tw.realtime;\n            if (window && own.type && own.type !== 'NONE') {\n              window.interval = customBucket(widget, tw);\n            }\n          }\n          widget.widget.config.timewindow = tw;\n          widget.onTimewindowChanged(tw);\n        });\n      }\n      marker.tbAiLeader = leader;\n    };\n    var shared = function (ranged) {\n      var groups = [];\n      document.querySelectorAll('[data-tb-ai-time-range]').forEach(function (marker) {\n        var stateId = marker.getAttribute('data-tb-ai-time-range');\n        var embeds = Array.prototype.filter.call(document.querySelectorAll('tb-dashboard-state'), function (embed) {\n          return embed.getAttribute('stateId') === stateId;\n        });\n        var members = ranged.filter(function (widget) {\n          var element = widget.elementRef.nativeElement;\n          return embeds.some(function (embed) { return embed.contains(element); });\n        });\n        groups.push({ marker: marker, widgets: members });\n      });\n      return groups;\n    };\n    api.sync = function () {\n      api.timer = null;\n      document.querySelectorAll('.tb-ai-range--widget').forEach(function (control) {\n        if (!control.querySelector('tb-timewindow')) { control.remove(); }\n      });\n      if (!rootView()) { return; }\n      var ranged = widgets().filter(function (widget) {\n        var element = widget.elementRef.nativeElement;\n        return ranges(widget) && element && element.isConnected;\n      });\n      var grouped = [];\n      shared(ranged).forEach(function (group) {\n        var marker = group.marker;\n        if (!group.widgets.length) {\n          marker.querySelectorAll('.tb-ai-range__btn').forEach(function (button) { button.remove(); });\n          marker.removeAttribute('data-key');\n          return;\n        }\n        var options = [];\n        group.widgets.forEach(function (widget) {\n          grouped.push(widget);\n          ranges(widget).forEach(function (key) { if (options.indexOf(key) < 0) { options.push(key); } });\n        });\n        options.sort(order);\n        group.widgets.slice(1).forEach(function (widget) {\n          var anchor = anchorOf(widget);\n          if (anchor) { hide(anchor); }\n        });\n        marker.classList.add('tb-ai-range');\n        follow(marker, group.widgets);\n        render(marker, group.widgets, options, anchorOf(group.widgets[0]));\n      });\n      ranged.forEach(function (widget) {\n        remember(widget);\n        if (grouped.indexOf(widget) >= 0) { return; }\n        var anchor = anchorOf(widget);\n        if (!anchor) { return; }\n        var control = anchor.parentElement;\n        if (!control || !control.classList.contains('tb-ai-range--widget')) {\n          control = document.createElement('div');\n          control.className = 'tb-ai-range tb-ai-range--widget';\n          anchor.insertAdjacentElement('beforebegin', control);\n        }\n        render(control, [widget], ranges(widget), anchor);\n      });\n    };\n    api.schedule = function () {\n      if (!api.timer) { api.timer = setTimeout(api.sync, 120); }\n    };\n    document.addEventListener('click', function (event) {\n      if (event.target && event.target.closest && event.target.closest('.cdk-overlay-container')) {\n        setTimeout(api.schedule, 300);\n      }\n      var button = event.target && event.target.closest && event.target.closest('.tb-ai-range__btn');\n      var control = button && button.closest('.tb-ai-range');\n      if (!control || !control.tbAiRangeWidgets) { return; }\n      event.stopPropagation();\n      var key = button.getAttribute('data-range');\n      control.tbAiRangeWidgets.forEach(function (widget) { apply(widget, key); });\n      if (control.hasAttribute('data-tb-ai-time-range')) {\n        control.tbAiLeader = JSON.stringify(control.tbAiRangeWidgets[0].widget.config.timewindow || {});\n      }\n      api.sync();\n    }, true);\n    new MutationObserver(function (mutations) {\n      for (var i = 0; i < mutations.length; i++) {\n        var added = mutations[i].addedNodes;\n        for (var j = 0; j < added.length; j++) {\n          var node = added[j];\n          if (node.nodeType === 1 && (node.tagName === 'TB-TIMEWINDOW' || node.querySelector('tb-timewindow')\n              || node.hasAttribute('data-tb-ai-time-range') || node.querySelector('[data-tb-ai-time-range]'))) {\n            api.schedule();\n            return;\n          }\n        }\n      }\n    }).observe(document.body, { childList: true, subtree: true });\n  }\n  api.contexts.push(ctx);\n  if (typeof ctx.registerDestroyCallback === 'function') {\n    ctx.registerDestroyCallback(function () {\n      var index = api.contexts.indexOf(ctx);\n      if (index >= 0) { api.contexts.splice(index, 1); }\n    });\n  }\n  api.schedule();\n})(ctx);\nthis.ctx = ctx;\nthis.entityName = '';\nthis.species = '';\nthis.animal = '';\nthis.active = null;\nthis.tag = '';\nthis.vendor = '';\nthis.study = '';\nthis.study_title = '';\nthis.deploy_on = null;\nthis.lat = null;\nthis.lon = null;\nthis.loc_error_m = null;\nthis.loc_quality = null;\nthis.sensor_type = '';\nthis.qc_flags = null;\nthis.lastSeenTs = null;\nthis.lastSeenAgo = '';\n\nconst timeAgo = (ts) => {\n  if (!ts) return '';\n  const mins = Math.round((Date.now() - ts) / 60000);\n  if (mins < 1) return 'just now';\n  if (mins < 60) return mins + ' min ago';\n  if (mins < 1440) return Math.round(mins / 60) + ' h ago';\n  return Math.round(mins / 1440) + ' d ago';\n};\n\nthis.goBack = () => {\n  ctx.stateController.navigatePrevState(Math.max(ctx.stateController.getStateIndex() - 1, 0));\n};\n\nlet subId = null;\nconst subDef = {\n  type: 'latest',\n  datasources: [{\n    type: 'entity',\n    entityAliasId: ctx.aliasController.getEntityAliasId('Selected Animal'),\n    dataKeys: [\n      { type: 'timeseries', name: 'latitude', settings: {} },\n      { type: 'timeseries', name: 'longitude', settings: {} },\n      { type: 'timeseries', name: 'loc_error_m', settings: {} },\n      { type: 'timeseries', name: 'loc_quality', settings: {} },\n      { type: 'timeseries', name: 'sensor_type', settings: {} },\n      { type: 'timeseries', name: 'qc_flags', settings: {} },\n      { type: 'attribute', name: 'species', settings: {} },\n      { type: 'attribute', name: 'animal', settings: {} },\n      { type: 'attribute', name: 'active', settings: {} },\n      { type: 'attribute', name: 'tag', settings: {} },\n      { type: 'attribute', name: 'vendor', settings: {} },\n      { type: 'attribute', name: 'study', settings: {} },\n      { type: 'attribute', name: 'study_title', settings: {} },\n      { type: 'attribute', name: 'deploy_on', settings: {} },\n      { type: 'attribute', name: 'lastActivityTime', settings: {} }\n    ]\n  }],\n  callbacks: {\n    onDataUpdated: (sub) => {\n      const valMap = {};\n      let latestTs = 0;\n      let fixTs = null;\n      for (const entry of (sub.data || [])) {\n        this.entityName = entry.datasource.entityName || this.entityName;\n        if (entry.data && entry.data.length) {\n          const lastPair = entry.data[entry.data.length - 1];\n          valMap[entry.dataKey.name] = lastPair[1];\n          if (entry.dataKey.name === 'latitude' && lastPair[1] !== '' && lastPair[1] != null) {\n            fixTs = lastPair[0];\n          }\n          if (lastPair[0] > latestTs) {\n            latestTs = lastPair[0];\n          }\n        }\n      }\n      // ThingsBoard sends a key the device never had as '', which Number() would turn into 0\n      const num = (v) => (v === undefined || v === null || v === '' || isNaN(Number(v))) ? null : Number(v);\n      this.species = valMap['species'] || '';\n      this.animal = valMap['animal'] || '';\n      this.active = fixTs ? Date.now() - fixTs < 48 * 3600000 : null;  // reporting: a fix in the last 48 h\n      this.tag = valMap['tag'] || '';\n      this.vendor = valMap['vendor'] || '';\n      this.study = valMap['study'] || '';\n      this.study_title = valMap['study_title'] || '';\n      // animalcentral stores deploy_on as ISO 8601 text (2024-06-21T13:30:00Z); epoch ms also works\n      const deployOn = valMap['deploy_on'];\n      this.deploy_on = deployOn ? (num(deployOn) !== null ? num(deployOn) : Date.parse(deployOn)) : null;\n      if (this.deploy_on !== null && isNaN(this.deploy_on)) { this.deploy_on = null; }\n\n      this.lat = num(valMap['latitude']);\n      this.lon = num(valMap['longitude']);\n      this.loc_error_m = num(valMap['loc_error_m']);\n      this.loc_quality = valMap['loc_quality'] || null;\n      this.sensor_type = valMap['sensor_type'] || '';\n      this.qc_flags = valMap['qc_flags'] ? valMap['qc_flags'] : null;  // '' is a clean fix\n\n      this.lastSeenTs = fixTs || null;  // the tag's last fix, not when ThingsBoard last heard from animalcentral\n      this.lastSeenAgo = timeAgo(this.lastSeenTs);\n      ctx.detectChanges();\n    }\n  }\n};\n\nctx.subscriptionApi.createSubscription(subDef, true).subscribe((sub) => {\n  subId = sub.id;\n});\n\nconst refreshInterval = setInterval(() => {\n  if (this.lastSeenTs) {\n    this.lastSeenAgo = timeAgo(this.lastSeenTs);\n    ctx.detectChanges();\n  }\n}, 60000);\n\nctx.registerDestroyCallback(() => {\n  if (subId) {\n    ctx.subscriptionApi.removeSubscription(subId);\n  }\n  clearInterval(refreshInterval);\n});",
+                  "resources": []
+                },
+                "actions": {}
+              },
+              "outerMargin": true,
+              "margin": 10
+            }
+          }
+        }
+      }
+    },
+    "entityAliases": {
+      "f625ddc9-488c-417d-bf3a-9a56a15507ff": {
+        "id": "f625ddc9-488c-417d-bf3a-9a56a15507ff",
+        "alias": "All Wildlife",
+        "filter": {
+          "resolveMultiple": true,
+          "deviceTypes": [
+            "animal-tag"
+          ],
+          "type": "deviceType"
+        }
+      },
+      "460a907e-930a-44ba-9882-84a68a8156d4": {
+        "id": "460a907e-930a-44ba-9882-84a68a8156d4",
+        "alias": "Marine Wildlife",
+        "filter": {
+          "type": "deviceType",
+          "resolveMultiple": true,
+          "deviceTypes": [
+            "animal-tag"
+          ],
+          "deviceNameFilter": ""
+        }
+      },
+      "c1d1d9c7-3776-4941-bb49-4fe07a33bad0": {
+        "id": "c1d1d9c7-3776-4941-bb49-4fe07a33bad0",
+        "alias": "Land & Avian Wildlife",
+        "filter": {
+          "type": "deviceType",
+          "resolveMultiple": true,
+          "deviceTypes": [
+            "animal-tag"
+          ],
+          "deviceNameFilter": ""
+        }
+      },
+      "8f6fb990-2dda-4a0f-94a9-b98ed019546f": {
+        "id": "8f6fb990-2dda-4a0f-94a9-b98ed019546f",
+        "alias": "Selected Animal",
+        "filter": {
+          "resolveMultiple": false,
+          "defaultStateEntity": null,
+          "type": "stateEntity"
+        }
+      }
+    },
+    "filters": {
+      "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a01": {
+        "id": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a01",
+        "filter": "Marine species",
+        "editable": true,
+        "keyFilters": [
+          {
+            "key": {
+              "type": "ATTRIBUTE",
+              "key": "species"
+            },
+            "valueType": "STRING",
+            "predicates": [
+              {
+                "keyFilterPredicate": {
+                  "operation": "IN",
+                  "value": {
+                    "defaultValue": "Caretta caretta,Halichoerus grypus,Carcharhinus plumbeus",
+                    "dynamicValue": null
+                  },
+                  "ignoreCase": true,
+                  "type": "STRING"
+                },
+                "userInfo": {
+                  "editable": true,
+                  "label": "",
+                  "autogeneratedLabel": true,
+                  "order": 0
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a02": {
+        "id": "a1c0f7e2-6b1d-4d1e-9a51-1d2c3e4f5a02",
+        "filter": "Land & avian species",
+        "editable": true,
+        "keyFilters": [
+          {
+            "key": {
+              "type": "ATTRIBUTE",
+              "key": "species"
+            },
+            "valueType": "STRING",
+            "predicates": [
+              {
+                "keyFilterPredicate": {
+                  "operation": "IN",
+                  "value": {
+                    "defaultValue": "Pandion haliaetus",
+                    "dynamicValue": null
+                  },
+                  "ignoreCase": true,
+                  "type": "STRING"
+                },
+                "userInfo": {
+                  "editable": true,
+                  "label": "",
+                  "autogeneratedLabel": true,
+                  "order": 0
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    "timewindow": {
+      "selectedTab": 0,
+      "realtime": {
+        "realtimeType": 0,
+        "timewindowMs": 31536000000
+      },
+      "aggregation": {
+        "type": "NONE",
+        "limit": 25000
+      }
+    },
+    "settings": {
+      "stateControllerId": "entity",
+      "showTitle": false,
+      "showDashboardsSelect": true,
+      "showEntitiesSelect": true,
+      "showDashboardTimewindow": false,
+      "showDashboardExport": true,
+      "toolbarAlwaysOpen": true,
+      "dashboardCss": "/* tb-ai-embeds:start */\n.tb-dashboard-page tb-dashboard-state div.tb-dashboard-page.mat-content,\n.tb-dashboard-page tb-dashboard-state .mat-drawer-container,\n.tb-dashboard-page tb-dashboard-state tb-dashboard-layout > div.mat-content,\n.tb-dashboard-page tb-dashboard-state tb-dashboard > div {\n    background-color: transparent !important;\n}\n\n.tb-dashboard-page tb-dashboard-state .tb-widget {\n    font-family: var(--tb-ai-font, inherit);\n    --mat-paginator-container-text-font: var(--tb-ai-font, Roboto, \"Helvetica Neue\", sans-serif);\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget {\n    border: var(--tb-ai-card-border, 1px solid var(--tb-ai-border, rgba(0,0,0,0.12))) !important;\n    border-radius: var(--tb-ai-card-radius, 8px) !important;\n    box-shadow: var(--tb-ai-card-shadow, none) !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget:not(:has(.widget-type-system-html_container, .tb-ai-title-bar)) {\n    padding: var(--tb-ai-card-padding, 16px) !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget > .tb-widget-header:has(> .tb-widget-title) {\n    align-items: flex-start !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget .tb-widget-title .title-row {\n    min-height: 32px;\n    align-items: center;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget > .tb-widget-header > .tb-widget-title {\n    padding: 0 !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget > .tb-widget-header > .tb-widget-actions {\n    margin-top: 0 !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-container > .tb-widget tb-dynamic-component div[class*=\"-panel\"]:not(div[class*=\"-panel\"] div) {\n    padding: 0 !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-title .title-row > .title {\n    font-family: var(--tb-ai-card-title-family, var(--tb-ai-font, inherit)) !important;\n    font-size: var(--tb-ai-card-title-size, 16px) !important;\n    font-weight: var(--tb-ai-card-title-weight, 500) !important;\n    line-height: var(--tb-ai-card-title-line-height, 24px) !important;\n    letter-spacing: var(--tb-ai-card-title-letter-spacing, normal) !important;\n    text-transform: var(--tb-ai-card-title-transform, none) !important;\n    color: var(--tb-ai-card-title-color, var(--tb-ai-text, rgba(0,0,0,0.87))) !important;\n}\n\n.tb-dashboard-page :not(.tb-ai-header-actions) > tb-dashboard-state .tb-widget-title .title-row > tb-icon {\n    color: var(--tb-ai-card-title-color, var(--tb-ai-text, rgba(0,0,0,0.87)));\n}\n\n.tb-dashboard-page tb-dashboard-state .tb-widget .mat-mdc-table {\n    --mat-table-header-headline-font: var(--tb-ai-table-font, var(--tb-ai-font, Roboto, \"Helvetica Neue\", sans-serif));\n    --mat-table-header-headline-color: var(--tb-ai-table-header-color, var(--tb-ai-text-secondary, rgba(0,0,0,0.54)));\n    --mat-table-header-headline-weight: var(--tb-ai-table-header-weight, 500);\n    --mat-table-row-item-label-text-font: var(--tb-ai-table-font, var(--tb-ai-font, Roboto, \"Helvetica Neue\", sans-serif));\n    --mat-table-row-item-label-text-color: var(--tb-ai-table-cell-color, var(--tb-ai-text, rgba(0,0,0,0.87)));\n    --mat-table-row-item-label-text-weight: var(--tb-ai-table-cell-weight, 400);\n    --mat-table-row-item-outline-color: var(--tb-ai-table-divider-color, var(--tb-ai-border, rgba(0,0,0,0.12)));\n}\n\n.tb-dashboard-page tb-dashboard-state .tb-widget .mat-mdc-table .mat-mdc-header-row .mat-mdc-header-cell {\n    font-size: var(--tb-ai-table-header-size, 12px);\n    letter-spacing: var(--tb-ai-table-header-letter-spacing, normal);\n    text-transform: var(--tb-ai-table-header-transform, none);\n}\n\n.tb-dashboard-page tb-dashboard-state .tb-widget .mat-mdc-table .mat-mdc-row .mat-mdc-cell {\n    font-size: var(--tb-ai-table-cell-size, 13px);\n}\n\n.tb-dashboard-page tb-dashboard-state.tb-ai-framed .tb-widget-container > .tb-widget {\n    border: none !important;\n    border-radius: 0 !important;\n    box-shadow: none !important;\n}\n/* tb-ai-embeds:end */"
+    },
+    "additionalInfo": {
+      "aiUpdated": true,
+      "aiUpdateTs": 1796138030802,
+      "aiUpdatedBy": [
+        "AI Assistant"
+      ]
+    }
+  },
+  "image": null,
+  "mobileHide": false,
+  "mobileOrder": null,
+  "resources": []
+}
