@@ -9,8 +9,9 @@ in Python over every fix each time.
 
 evaluate() stores the episodes in ops.alert (one row per rule, deployment and opening time), deletes stored ones
 that no longer follow from the data or the team file, and returns the transitions: episodes newly opened, newly
-closed. notify() sends the transitions still to be sent to Notifiers (a webhook, the log; ThingsBoard plugs in the
-same way). Whether a transition is ever sent is decided by evaluate(); see its docstring.
+closed. notify() sends the transitions still to be sent to Notifiers (a webhook, the log). Whether a transition is
+ever sent is decided by evaluate(); see its docstring. ThingsBoard alarms follow the open alerts instead (see
+animalcentral.thingsboard).
 """
 from __future__ import annotations
 
@@ -362,7 +363,7 @@ def pending(conn: psycopg.Connection, team: Team) -> list[dict[str, Any]]:
 
 class Notifier(Protocol):
     """Receives transitions (the dicts built by _transition). send() raises on failure; the transition then stays
-    pending and is sent again on the next notify(). ThingsBoard alarms plug in here."""
+    pending and is sent again on the next notify()."""
 
     def send(self, transition: dict[str, Any]) -> None: ...
 
@@ -446,7 +447,7 @@ def run_live(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
         sent, error = notify(conn, team, to)
     finally:
         for n in to:
-            if close := getattr(n, "close", None):  # notifiers that hold a connection (webhook, ThingsBoard)
+            if close := getattr(n, "close", None):  # notifiers that hold a connection (the webhook)
                 close()
     if error:
         raise AlertError(f"{sent} of {waiting} transitions sent; the rest are sent next time: {error}")

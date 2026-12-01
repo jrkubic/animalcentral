@@ -84,7 +84,7 @@ def test_a_bad_team_file_exits_2(tmp_path):
 
 
 def test_alerts_run_in_every_watch_cycle():
-    assert [step.__name__ for step in watch.POST_CYCLE] == ["alerts"]
+    assert [step.__name__ for step in watch.POST_CYCLE] == ["alerts", "thingsboard"]  # alarms follow the alerts
 
 
 @pytest.mark.db

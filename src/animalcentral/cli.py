@@ -1,4 +1,4 @@
-"""Command line: init-db, ingest, import, watch, alerts, map, qc, report, serve."""
+"""Command line: init-db, ingest, import, watch, alerts, push, map, qc, report, serve."""
 from __future__ import annotations
 
 import logging
@@ -12,6 +12,7 @@ import typer
 
 from animalcentral import alerts as alert_rules
 from animalcentral import config
+from animalcentral import thingsboard as tb_sink
 from animalcentral import watch as watch_loop
 from animalcentral.connectors import atn, movebank, obis
 from animalcentral.db import apply_schema, connect
@@ -138,6 +139,8 @@ def _print_report(conn, run_ids: list[int] | None = None) -> None:
 @app.callback()
 def _setup(verbose: bool = typer.Option(False, "--verbose", "-v")) -> None:
     logging.basicConfig(level=logging.INFO if verbose else logging.WARNING, format="%(levelname)s %(message)s")
+    # httpx logs every request URL at INFO: ThingsBoard device tokens and webhook paths are secrets
+    logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 @app.command("init-db")
@@ -368,6 +371,35 @@ def alerts_cmd(
         typer.echo(f"\nOpen alerts ({len(current)}):")
         for t in current:
             typer.echo(f"  {_alert_line(t, 'since ' + t['opened_at'][:16].replace('T', ' '), t['message'])}")
+        _exit_if_failed(conn, run_ids)
+
+
+@app.command()
+def push(
+    target: str = typer.Argument(..., help="Where to push: thingsboard."),
+    team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML), with a "
+                                     "[thingsboard] table."),
+) -> None:
+    """Push a team's deployments, fixes and open alerts to ThingsBoard: devices, telemetry and alarms. `watch` does
+    this every cycle; run it after `import` or `alerts`, or to catch up."""
+    if target != "thingsboard":
+        raise typer.BadParameter("the one target is thingsboard", param_hint="TARGET")
+    try:
+        team = load_team(team_file)
+    except TeamError as exc:
+        typer.secho(f"{team_file}: {exc}", fg="red", err=True)
+        raise typer.Exit(2)
+    if not team.thingsboard:
+        typer.secho(f"{team_file} has no [thingsboard] table: nowhere to push (see README, ThingsBoard)", fg="red",
+                    err=True)
+        raise typer.Exit(2)
+
+    def do_push(run_id: int, skips: Skips) -> tuple[int, int]:
+        return tb_sink.run(conn, team, echo=typer.echo).posted, 0
+
+    run_ids: list[int] = []
+    with connect() as conn:
+        _step(conn, "team", "thingsboard", do_push, run_ids)
         _exit_if_failed(conn, run_ids)
 
 

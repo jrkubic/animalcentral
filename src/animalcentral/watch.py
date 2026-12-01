@@ -4,7 +4,7 @@ Each cycle pulls every configured feed since its cursor and imports what came th
 import (`import_inputs`), each feed as its own ops.ingest_run (source `team`, step `feed:<vendor>`). A feed's cursor
 moves only after its import has committed, so a failed pull or import is simply asked for again next cycle (the
 import is idempotent). A failing feed never stops the others. Then the team source is mapped and QC'd, the
-post-cycle steps run (the alert rules, then the sinks), and the tile views are refreshed when new fixes arrived and
+post-cycle steps run (the alert rules, then ThingsBoard), and the tile views are refreshed when new fixes arrived and
 the last refresh is at least `tiles_every` old.
 
 `--replay <folder>` swaps the vendor clients for files on disk (Replay), so the loop can be shown without accounts.
@@ -24,6 +24,7 @@ from typing import Any, Callable, ContextManager, Protocol, Sequence
 import psycopg
 
 from animalcentral import alerts as alert_rules
+from animalcentral import thingsboard as tb_sink
 from animalcentral.feeds import CLIENTS, make_http
 from animalcentral.feeds.common import FeedError, Pull, load_cursor
 from animalcentral.http import Http
@@ -94,9 +95,18 @@ def alerts(conn: psycopg.Connection, team: Team, cycle: Cycle) -> int:
     return len(alert_rules.run_live(conn, team, cycle.started))
 
 
+def thingsboard(conn: psycopg.Connection, team: Team, cycle: Cycle) -> tuple[int, str]:
+    """Push the team's devices, new fixes and open alerts to ThingsBoard (design §6), after the alerts step so the
+    alarms match this cycle's alerts. Only for a team file with a [thingsboard] table."""
+    result = tb_sink.run(conn, team, cycle.started)
+    return result.posted, result.line()
+
+
+thingsboard.wanted = lambda team: bool(team.thingsboard)  # type: ignore[attr-defined]
+
 # Steps run after QC, in order, each as its own ops.ingest_run (step = the function's name): fn(conn, team, cycle)
-# -> records. The sinks (design §6) append theirs after the alerts.
-POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int]] = [alerts]
+# -> records, or (records, message). A step with a `wanted(team)` that is false is left out of the cycle.
+POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int | tuple[int, str]]] = [alerts, thingsboard]
 
 
 def live_feeds(team: Team, https: dict[str, Http], env: dict[str, str] | None = None) -> list[Feed]:
@@ -263,6 +273,11 @@ def release_stale(conn: psycopg.Connection, earlier: Sequence[int]) -> int:
     return n
 
 
+def _counted(done: int | tuple[int, str]) -> tuple[int, int, str | None]:
+    records, message = done if isinstance(done, tuple) else (done, None)
+    return records, 0, message
+
+
 def run_cycle(conn: psycopg.Connection, team: Team, feeds: list[Feed], *, now: datetime, tiles_every: timedelta,
               echo: Callable[[str], Any] = print, cycle: Cycle | None = None, earlier: Sequence[int] = ()) -> Cycle:
     """One cycle. `earlier`: run ids of this watch's previous cycles that may have been left running."""
@@ -282,7 +297,8 @@ def run_cycle(conn: psycopg.Connection, team: Team, feeds: list[Feed], *, now: d
     _step(conn, "qc", lambda run_id: (sum(run_qc(conn, source=SOURCE, refresh_tiles=False).values()), 0, None),
           cycle)
     for step in POST_CYCLE:
-        _step(conn, step.__name__, lambda run_id, step=step: (step(conn, team, cycle), 0, None), cycle)
+        if getattr(step, "wanted", lambda team: True)(team):
+            _step(conn, step.__name__, lambda run_id, step=step: _counted(step(conn, team, cycle)), cycle)
     _tiles(conn, cycle, now, tiles_every)
     failed = f"; failed: {', '.join(cycle.failed_steps)}" if cycle.failed_steps else ""
     echo(f"cycle {now:%Y-%m-%d %H:%M} UTC: {cycle.new} new fixes, {cycle.tiles}{failed}")

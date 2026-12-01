@@ -521,7 +521,10 @@ def team_toml() -> str:
         lines += ["", "[[alert]]"] + [f"{k} = {_toml_value(v)}" for k, v in rule.items()]
     lines += ["", "# Alert openings and closings are printed by watch and `alerts --notify`, and POSTed as JSON to",
               "# webhook_url when it is set.", "[notify]", '# webhook_url = "https://hooks.example.org/animalcentral"',
-              'map_url = "http://localhost:8000/"  # the map link in each notification']
+              'map_url = "http://localhost:8000/"  # the map link in each notification',
+              "", "# Uncomment to push the tags, their fixes and open alerts to ThingsBoard (README, ThingsBoard):",
+              "# uv run --env-file .env animalcentral push thingsboard demo/team.toml",
+              "# [thingsboard]", '# url = "http://localhost:8080"', '# api_key_env = "TB_API_KEY"']
     return "\n".join(lines) + "\n"
 
 
@@ -583,7 +586,8 @@ Nothing else fires. The shark's and the seal's tags report too rarely for a 48 h
 through the wind energy area, so the rules are restricted to `species = ["Caretta caretta"]`. The silence rule counts
 the turtles' QC-flagged class B and Z fixes (a poor position still shows that the tag transmits); the geofence and
 stationary rules ignore them. `[notify]` has a commented-out `webhook_url`: set it to receive each alert opening and
-closing as JSON from `watch` or `alerts --notify`.
+closing as JSON from `watch` or `alerts --notify`. The commented-out `[thingsboard]` table pushes the seven tags to
+ThingsBoard as devices, with their fixes as telemetry; every demo alert has closed by now, so it raises no alarms.
 
 ## Ospreys (*Pandion haliaetus*), Lotek GPS collars, September-October 2024
 
