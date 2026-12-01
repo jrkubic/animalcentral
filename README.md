@@ -229,6 +229,22 @@ upgrading ThingsBoard.
 
 ![The dashboard over the demo's 2024 season](docs/img/tb-dashboard.png)
 
+## Running it on a Raspberry Pi
+
+Every container in `docker-compose.yml` runs on arm64 (64-bit Raspberry Pi OS): Martin, ThingsBoard
+(`thingsboard/tb-node`) and its Postgres as they are, and the database once `.env` on the Pi has
+`POSTGIS_IMAGE=imresamu/postgis:16-3.4`, the multi-arch build of `postgis/postgis` (which is amd64 only). The test
+suite passes against that image. animalcentral itself is Python and runs with `uv` as on any machine.
+
+- **Memory (an estimate, not yet measured on a Pi).** The pilot database holds 18.7M fixes and its tile refresh is
+  the heavy part; ThingsBoard is a JVM and wants 1 to 1.5 GB. A Pi 5 with 8 GB should run both; with 4 GB, expect to
+  choose between the public catalog and ThingsBoard.
+- **Disk.** Put the volumes on an SSD, not the SD card: the database is about 24 GB at pilot scale and is rewritten on
+  every tile refresh.
+- **Moving the data.** `docker compose exec -T db pg_dump -U animalcentral -Fc animalcentral > ac.dump` here, then
+  `pg_restore` into the Pi's fresh database, which builds every index anew. Re-run `init-db` afterwards. Don't point
+  the multi-arch image at a volume the default image made: it sorts text by a newer glibc, so it would need a REINDEX.
+
 ## What is loaded (2026-11-12)
 
 The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studies it skipped were fetched month by month on 2026-11-12, which took about 50 minutes plus 40 minutes of mapping and QC. Both runs had 0 mapping errors. Details and evidence are in `docs/spike-notes.md`.
