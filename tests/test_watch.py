@@ -100,7 +100,7 @@ def test_a_failing_feed_is_recorded_and_the_others_still_run(db, team):
     result, lines = cycle(db, team, Fake("lotek"), bad, Fake("kineis"))
     assert [(r["source"], r["step"], r["status"]) for r in runs(db)] == [
         ("team", "feed:lotek", "ok"), ("team", "feed:argos", "failed"), ("team", "feed:kineis", "ok"),
-        ("team", "map", "ok"), ("team", "qc", "ok"), ("team", "tiles", "ok")]
+        ("team", "map", "ok"), ("team", "qc", "ok"), ("team", "alerts", "ok"), ("team", "tiles", "ok")]
     assert "check ARGOS_USER and ARGOS_PASSWORD" in runs(db, "feed:argos")[0]["message"]
     assert result.failed and [f.ok for f in result.feeds] == [True, False, True]
     assert lines[0] == "  feed lotek: 1 files, 3 fixes (3 new); fake"

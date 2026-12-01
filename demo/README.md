@@ -2,10 +2,11 @@
 
 Everything here is made up: the animals, the tags, the positions and the people. `scripts/make_demo.py` writes it
 from a fixed random seed, so it is the same on every run. Use it to try the import, the map, the live-feed loop and
-(in the next PR) the alerts without a vendor account:
+the alerts without a vendor account:
 
 ```
 uv run animalcentral import demo/team.toml demo/
+uv run animalcentral alerts demo/team.toml --rebuild              # the alerts in the demo's history (see Alerts)
 uv run animalcentral watch demo/team.toml --replay demo/ --once   # the files as if pulled by the vendor feeds
 ```
 
@@ -26,18 +27,37 @@ messages (a pass repeats its location on every message) and Kinéis messages.
 ## Loggerhead turtles (*Caretta caretta*), Wildlife Computers SPOT tags, June-October 2024
 
 Mostly Argos locations with a realistic class mix, plus a few FastGPS fixes, off North Carolina. Each turtle carries
-one of the scenarios the alert rules (next PR) are built to catch:
+one of the scenarios the demo's alert rules catch (see Alerts):
 
 - **LH-01** (Ptt 235617): Forages off Cape Hatteras, then moves north and spends about a week (12-18 August) inside the approximate Kitty Hawk wind energy area before leaving to the east and heading back south.
 - **LH-02** (Ptt 235618): Ranges from Cape Lookout towards Cape Hatteras. Its tag goes silent on 14 September: no transmissions after 06:40 UTC, while the deployment runs to 30 November.
 - **LH-03** (Ptt 235619): Stays within about 200 m of one spot off Oregon Inlet for 7 days (20-27 August), the pattern of a possible mortality or a shed tag. Only FastGPS fixes and Argos class B/Z fixes (which QC flags) come in during those days. Then it moves again and heads south.
 
-Approximate Kitty Hawk wind energy area used for LH-01 (**approximate, hand-drawn for the demo, not the official
-lease boundary**):
+LH-01 and LH-03 come off on 1 November, just after their last transmissions; LH-02's deployment runs to 30 November.
+
+Approximate Kitty Hawk wind energy area used for LH-01, also in `kitty-hawk-wea-approx.geojson` (**approximate, hand-drawn for the
+demo, not the official lease boundary**):
 
 ```
 POLYGON((-75.34 36.2,-75.1 36.17,-75.07 36.4,-75.31 36.43,-75.34 36.2))
 ```
+
+## Alerts
+
+`team.toml` has three `[[alert]]` rules, all for the turtles. `animalcentral alerts demo/team.toml --rebuild` finds
+exactly these episodes (`tests/test_demo.py` checks the set), and the map shows them in its Alerts panel:
+
+| Animal | Rule | Opens | Closes |
+|---|---|---|---|
+| LH-01 | `kitty-hawk-wea`: geofence, enter (warning) | 12 Aug 2024, first fix inside | 18 Aug, first fix outside |
+| LH-02 | `turtle-silence`: 48 h (warning) | 16 Sep, 48 h after the last fix (14 Sep) | 30 Nov, deployment ends |
+| LH-03 | `turtle-stationary`: 200 m, 72 h (critical) | 20 Aug, first fix of the still spell | 27 Aug, moved 200+ m |
+
+Nothing else fires. The shark's and the seal's tags report too rarely for a 48 h silence rule, and the shark swims
+through the wind energy area, so the rules are restricted to `species = ["Caretta caretta"]`. The silence rule counts
+the turtles' QC-flagged class B and Z fixes (a poor position still shows that the tag transmits); the geofence and
+stationary rules ignore them. `[notify]` has a commented-out `webhook_url`: set it to receive each alert opening and
+closing as JSON from `watch` or `alerts --notify`.
 
 ## Ospreys (*Pandion haliaetus*), Lotek GPS collars, September-October 2024
 

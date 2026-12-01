@@ -15,7 +15,7 @@ vendor = "wildlife_computers"
 animal = "LH-01"
 species = "Caretta caretta"
 deploy_on = 2024-06-03T13:20:00Z
-deploy_off = 2024-11-30T00:00:00Z
+deploy_off = 2024-11-01T00:00:00Z
 
 [[deployment]]
 tag = "235618"
@@ -31,7 +31,7 @@ vendor = "wildlife_computers"
 animal = "LH-03"
 species = "Caretta caretta"
 deploy_on = 2024-06-08T12:40:00Z
-deploy_off = 2024-11-30T00:00:00Z
+deploy_off = 2024-11-01T00:00:00Z
 
 [[deployment]]
 tag = "45021"
@@ -61,3 +61,34 @@ vendor = "kineis"
 animal = "GS-01"
 species = "Halichoerus grypus"
 deploy_on = 2025-08-04T15:00:00Z
+
+[[alert]]
+id = "kitty-hawk-wea"
+kind = "geofence"
+name = "Turtle in the Kitty Hawk wind energy area"
+area = "kitty-hawk-wea-approx.geojson"
+area_name = "Kitty Hawk WEA (approximate)"
+on = "enter"
+species = ["Caretta caretta"]
+
+[[alert]]
+id = "turtle-silence"
+kind = "silence"
+name = "Turtle tag silent for 48 h"
+hours = 48
+species = ["Caretta caretta"]
+
+[[alert]]
+id = "turtle-stationary"
+kind = "stationary"
+name = "Turtle stationary: possible mortality or shed tag"
+radius_m = 200
+hours = 72
+severity = "critical"
+species = ["Caretta caretta"]
+
+# Alert openings and closings are printed by watch and `alerts --notify`, and POSTed as JSON to
+# webhook_url when it is set.
+[notify]
+# webhook_url = "https://hooks.example.org/animalcentral"
+map_url = "http://localhost:8000/"  # the map link in each notification

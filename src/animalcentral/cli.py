@@ -1,4 +1,4 @@
-"""Command line: init-db, ingest, import, watch, map, qc, report, serve."""
+"""Command line: init-db, ingest, import, watch, alerts, map, qc, report, serve."""
 from __future__ import annotations
 
 import logging
@@ -10,12 +10,14 @@ from typing import Callable
 
 import typer
 
+from animalcentral import alerts as alert_rules
 from animalcentral import config
 from animalcentral import watch as watch_loop
 from animalcentral.connectors import atn, movebank, obis
 from animalcentral.db import apply_schema, connect
 from animalcentral.http import Http
 from animalcentral.mapping import map_source
+from animalcentral.mappers.common import parse_ts
 from animalcentral.ops import Skips, finish_run, recent_runs, start_run
 from animalcentral.qc import run_qc
 from animalcentral.team import VENDORS, TeamError, load_team
@@ -307,6 +309,66 @@ def watch(
             signal.signal(signal.SIGINT, previous)
     if failed:
         raise typer.Exit(1)
+
+
+def _alert_line(t: dict, when: str, text: str) -> str:
+    return f"#{t['alert_id']} {t['animal']} {t['kind']} {t['rule']} [{t['severity']}] {when} UTC: {text}"
+
+
+@app.command("alerts")
+def alerts_cmd(
+    team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML), with "
+                                     "[[alert]] rules."),
+    rebuild: bool = typer.Option(False, "--rebuild", help="Drop the team's alerts and compute them again from its "
+                                 "whole history. Never notifies."),
+    notify: bool = typer.Option(False, "--notify", help="A live run: send what opened or closed since the last "
+                                "evaluation (and anything a failed send left) to the log and the team's webhook."),
+    now: str | None = typer.Option(None, "--now", help="Evaluate as of this time (ISO 8601; UTC if no zone), "
+                                   "for replaying history. Default: the current time."),
+) -> None:
+    """Evaluate a team's alert rules: print what opened or closed since the last evaluation, and the open alerts.
+
+    Without --notify nothing is sent, and what this run finds is recorded as dealt with: only live runs (`watch`,
+    `alerts --notify`) notify, so history never does."""
+    if rebuild and notify:
+        raise typer.BadParameter("--rebuild never notifies: run it without --notify", param_hint="--notify")
+    try:
+        when = parse_ts(now) if now else None
+    except ValueError:
+        when = None
+    if now and when is None:
+        raise typer.BadParameter(f"not a time: {now!r} (example: 2024-09-20T00:00:00Z)", param_hint="--now")
+    try:
+        team = load_team(team_file)
+    except TeamError as exc:
+        typer.secho(f"{team_file}: {exc}", fg="red", err=True)
+        raise typer.Exit(2)
+    found: list[dict] = []
+
+    def evaluate(run_id: int, skips: Skips) -> tuple[int, int]:
+        if rebuild:
+            found.extend(alert_rules.rebuild(conn, team, when))
+        elif notify:
+            found.extend(alert_rules.run_live(conn, team, when, echo=typer.echo))
+        else:
+            found.extend(alert_rules.evaluate(conn, team, when))
+        return len(found), 0
+
+    run_ids: list[int] = []
+    with connect() as conn:
+        _step(conn, "team", "alerts", evaluate, run_ids)
+        quiet = "" if notify else ", recorded without notifying"
+        typer.echo(f"\nTransitions ({len(found)}{quiet}):")
+        for t in found:
+            if t["transition"] == "opened":
+                typer.echo(f"  opened  {_alert_line(t, t['opened_at'][:16].replace('T', ' '), t['message'])}")
+            else:
+                typer.echo(f"  closed  {_alert_line(t, t['closed_at'][:16].replace('T', ' '), t['close_reason'])}")
+        current = alert_rules.open_alerts(conn, team)
+        typer.echo(f"\nOpen alerts ({len(current)}):")
+        for t in current:
+            typer.echo(f"  {_alert_line(t, 'since ' + t['opened_at'][:16].replace('T', ' '), t['message'])}")
+        _exit_if_failed(conn, run_ids)
 
 
 @app.command("map")

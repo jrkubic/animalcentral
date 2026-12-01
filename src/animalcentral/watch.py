@@ -4,7 +4,7 @@ Each cycle pulls every configured feed since its cursor and imports what came th
 import (`import_inputs`), each feed as its own ops.ingest_run (source `team`, step `feed:<vendor>`). A feed's cursor
 moves only after its import has committed, so a failed pull or import is simply asked for again next cycle (the
 import is idempotent). A failing feed never stops the others. Then the team source is mapped and QC'd, the
-post-cycle steps run (alerts and sinks plug in there), and the tile views are refreshed when new fixes arrived and
+post-cycle steps run (the alert rules, then the sinks), and the tile views are refreshed when new fixes arrived and
 the last refresh is at least `tiles_every` old.
 
 `--replay <folder>` swaps the vendor clients for files on disk (Replay), so the loop can be shown without accounts.
@@ -23,6 +23,7 @@ from typing import Any, Callable, ContextManager, Protocol, Sequence
 
 import psycopg
 
+from animalcentral import alerts as alert_rules
 from animalcentral.feeds import CLIENTS, make_http
 from animalcentral.feeds.common import FeedError, Pull, load_cursor
 from animalcentral.http import Http
@@ -87,9 +88,15 @@ class Cycle:
         return bool(self.failed_steps) or any(not f.ok for f in self.feeds)
 
 
-# Steps run after QC, in order, each as its own ops.ingest_run (step = the function's name). The alerts (design §5)
-# and sinks (§6) PRs append theirs here: fn(conn, team, cycle) -> records.
-POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int]] = []
+def alerts(conn: psycopg.Connection, team: Team, cycle: Cycle) -> int:
+    """Evaluate the team's alert rules as of the cycle's start, as a live run, and send what is pending (design §5).
+    A transition that could not be sent fails the step and goes out with a later cycle."""
+    return len(alert_rules.run_live(conn, team, cycle.started))
+
+
+# Steps run after QC, in order, each as its own ops.ingest_run (step = the function's name): fn(conn, team, cycle)
+# -> records. The sinks (design §6) append theirs after the alerts.
+POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int]] = [alerts]
 
 
 def live_feeds(team: Team, https: dict[str, Http], env: dict[str, str] | None = None) -> list[Feed]:

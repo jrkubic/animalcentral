@@ -12,7 +12,8 @@ TEST_URL = os.environ.get(
 
 TABLES = (
     "raw.record, raw.mapping_error, canonical.event, canonical.deployment, canonical.tag, "
-    "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit"
+    "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit, "
+    "ops.alert, ops.alert_rule"
 )
 
 

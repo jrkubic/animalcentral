@@ -27,9 +27,6 @@ animal = "OS-01"
 species = "Pandion haliaetus"
 deploy_on = 2024-06-20           # a date means midnight UTC
 
-[[alert]]                        # later PRs read these; the loader ignores them
-kind = "geofence"
-
 [feeds.wildlife_computers]
 access_key_env = "WC_ACCESS_KEY"
 secret_key_env = "WC_SECRET_KEY"
@@ -199,3 +196,137 @@ def test_env_settings_must_look_like_variable_names_and_are_never_echoed(tmp_pat
     with pytest.raises(TeamError) as exc:
         load_team(write(tmp_path, text))
     assert "secret_key_env must name an environment variable" in str(exc.value) and value not in str(exc.value)
+
+
+ALERTS = """
+[[alert]]
+id = "wea"
+kind = "geofence"
+name = "In the wind area"
+area = "POLYGON((-75.34 36.2,-75.1 36.17,-75.07 36.4,-75.31 36.43,-75.34 36.2))"
+area_name = "Kitty Hawk WEA"
+on = "enter"
+severity = "critical"
+species = ["Caretta caretta"]
+
+[[alert]]
+kind = "silence"
+hours = 48
+animals = ["LH-01"]
+
+[[alert]]
+kind = "stationary"
+radius_m = 200
+hours = 72.5
+
+[notify]
+webhook_url = "https://hooks.example.org/animalcentral"
+map_url = "http://maps.example.org/ac/"
+"""
+
+
+def test_alert_rules_and_notify_are_read(tmp_path):
+    team = load_team(write(tmp_path, GOOD + ALERTS))
+    wea, silence, still = team.alerts
+    assert (wea.id, wea.kind, wea.name, wea.severity, wea.on, wea.area_name) == (
+        "wea", "geofence", "In the wind area", "critical", "enter", "Kitty Hawk WEA")
+    assert wea.area_wkt.startswith("POLYGON((-75.34 36.2,") and wea.species == ("Caretta caretta",)
+    # no id: kind and position among the [[alert]] tables; severity defaults to warning
+    assert (silence.id, silence.name, silence.severity, silence.hours, silence.animals) == (
+        "silence-2", "silence-2", "warning", 48.0, ("LH-01",))
+    assert (still.id, still.radius_m, still.hours) == ("stationary-3", 200.0, 72.5)
+    lh01, os01 = team.deployments
+    assert wea.applies(lh01) and not wea.applies(os01)
+    assert silence.applies(lh01) and not silence.applies(os01)
+    assert still.applies(lh01) and still.applies(os01)  # no animals or species: every deployment
+    assert team.notify == {"webhook_url": "https://hooks.example.org/animalcentral",
+                           "map_url": "http://maps.example.org/ac/"}
+
+
+def test_no_alerts_and_no_notify_is_fine(tmp_path):
+    team = load_team(write(tmp_path, GOOD))
+    assert team.alerts == [] and team.notify == {}
+
+
+def test_a_geofence_area_can_be_a_geojson_file_next_to_the_team_file(tmp_path):
+    import json
+    ring = [[-75.34, 36.2], [-75.1, 36.17], [-75.07, 36.4], [-75.31, 36.43], [-75.34, 36.2]]
+    (tmp_path / "areas").mkdir()
+    (tmp_path / "areas" / "wea.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": [
+        {"type": "Feature", "properties": {"name": "WEA"}, "geometry": {"type": "Polygon", "coordinates": [ring]}},
+        {"type": "Feature", "properties": {}, "geometry": {"type": "MultiPolygon", "coordinates": [
+            [[[-70, 40], [-69, 40], [-69, 41], [-70, 40]]]]}}]}), encoding="utf-8")
+    text = GOOD + '\n[[alert]]\nkind = "geofence"\narea = "areas/wea.geojson"\non = "exit"\n'
+    rule = load_team(write(tmp_path, text)).alerts[0]
+    assert rule.area_wkt == ("MULTIPOLYGON(((-75.34 36.2,-75.1 36.17,-75.07 36.4,-75.31 36.43,-75.34 36.2)),"
+                             "((-70 40,-69 40,-69 41,-70 40)))")
+    assert rule.on == "exit" and rule.area_name == "wea"  # no area_name: the file's name
+
+
+GEOFENCE = '\n[[alert]]\nkind = "geofence"\non = "enter"\narea = "{}"\n'
+
+
+@pytest.mark.parametrize("area, message", [
+    ("POLYGON((0 0,1 0,1 1))", "a ring needs at least 4 points"),
+    ("POLYGON((0 0,1 0,1 1,0 1))", "is not closed"),
+    ("POLYGON((0 0,1 0,1 x,0 0))", "not a polygon"),
+    ("POLYGON((0 0,200 0,1 1,0 0))", "outside -180..180"),
+    ("LINESTRING(0 0,1 1)", "neither WKT"),
+    ("nowhere.geojson", "neither WKT"),
+])
+def test_bad_geofence_areas_are_clear_errors(tmp_path, area, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, GOOD + GEOFENCE.format(area)))
+    assert "alert 1 (geofence-1): area" in str(exc.value) and message in str(exc.value)
+
+
+def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
+    (tmp_path / "line.geojson").write_text('{"type": "LineString", "coordinates": [[0, 0], [1, 1]]}')
+    with pytest.raises(TeamError, match="line.geojson has no Polygon or MultiPolygon"):
+        load_team(write(tmp_path, GOOD + GEOFENCE.format("line.geojson")))
+    (tmp_path / "bad.geojson").write_text("{not json")
+    with pytest.raises(TeamError, match="bad.geojson is not valid JSON"):
+        load_team(write(tmp_path, GOOD + GEOFENCE.format("bad.geojson")))
+
+
+@pytest.mark.parametrize("rule, message", [
+    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary)"),
+    ('hours = 48', "alert 1: missing kind"),
+    ('kind = "silence"', "alert 1 (silence-1): missing hours"),
+    ('kind = "silence"\nhours = 0', "alert 1 (silence-1): hours must be a number above 0"),
+    ('kind = "silence"\nhours = "two days"', "alert 1 (silence-1): hours must be a number above 0"),
+    ('kind = "stationary"\nhours = 72', "alert 1 (stationary-1): missing radius_m"),
+    ('kind = "geofence"\narea = "POLYGON((0 0,1 0,1 1,0 0))"', "alert 1 (geofence-1): missing on"),
+    ('kind = "geofence"\non = "inside"\narea = "POLYGON((0 0,1 0,1 1,0 0))"', "on must be \"enter\" or \"exit\""),
+    ('kind = "geofence"\non = "enter"', "alert 1 (geofence-1): missing area"),
+    ('kind = "silence"\nhours = 1\nseverity = "panic"', "severity must be one of info, warning, critical"),
+    ('kind = "silence"\nhours = 1\nhour = 2', "alert 1 (silence-1): unknown setting hour"),
+    ('kind = "silence"\nhours = 1\nanimals = ["LH-09"]', "animals: LH-09 is not an animal in this file"),
+    ('kind = "silence"\nhours = 1\nspecies = ["Chelonia mydas"]', "species: Chelonia mydas is not"),
+    ('kind = "silence"\nhours = 1\nanimals = ["LH-01"]\nspecies = ["Caretta caretta"]', "animals or species"),
+    ('kind = "silence"\nhours = 1\nanimals = "LH-01"', "animals must be a list"),
+    ('kind = "silence"\nhours = 1\nid = "a b"', "id 'a b' may only use"),
+])
+def test_alert_validation_errors_are_clear(tmp_path, rule, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, GOOD + "\n[[alert]]\n" + rule + "\n"))
+    assert message in str(exc.value)
+
+
+def test_alert_ids_must_be_unique(tmp_path):
+    rule = '\n[[alert]]\nid = "quiet"\nkind = "silence"\nhours = 1\n'
+    with pytest.raises(TeamError, match="alert 2: id 'quiet' is used twice"):
+        load_team(write(tmp_path, GOOD + rule + rule))
+
+
+@pytest.mark.parametrize("notify, message", [
+    ('webhook_url = "ftp://x"', "[notify]: webhook_url must be an http(s) URL"),
+    ('webhook_url = "https://a.example/x"\nwebhook_url_env = "HOOK"', "webhook_url or webhook_url_env, not both"),
+    ('webhook_url_env = "hook url"', "[notify]: webhook_url_env must name an environment variable"),
+    ('email = "a@b.org"', "[notify]: unknown setting email"),
+    ('map_url = "localhost:8000"', "[notify]: map_url must be an http(s) URL"),
+])
+def test_notify_validation_errors_are_clear(tmp_path, notify, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, GOOD + "\n[notify]\n" + notify + "\n"))
+    assert message in str(exc.value)

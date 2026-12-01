@@ -1,16 +1,20 @@
 """A team's project file: one study and the deployments of its own tags (design §2).
 
-[study], [[deployment]] and [feeds.<vendor>] are read here. [[alert]] belongs to a later feature and is ignored.
-A feed table names the environment variables that hold its credentials, never the credentials themselves.
+[study], [[deployment]], [feeds.<vendor>], [[alert]] and [notify] are read and validated here. A feed table names
+the environment variables that hold its credentials, never the credentials themselves. Alert rules are evaluated by
+animalcentral.alerts; a geofence area given as a GeoJSON file is read here, relative to the team file, and kept as
+WKT.
 """
 from __future__ import annotations
 
+import json
+import math
 import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Callable, Iterable
 
 from animalcentral.mappers.common import parse_ts
 
@@ -28,6 +32,17 @@ FEED_SETTINGS = {
 }
 # Upper case only: a mixed-case value is far more likely a password typed in the wrong place than a variable name.
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+SEVERITIES = ("info", "warning", "critical")
+# What each [[alert]] kind takes besides the settings every rule has (ALERT_COMMON): setting -> required.
+ALERT_SETTINGS = {
+    "silence": {"hours": True},
+    "geofence": {"area": True, "on": True, "area_name": False},
+    "stationary": {"radius_m": True, "hours": True},
+}
+ALERT_COMMON = ("kind", "id", "name", "severity", "animals", "species")
+NOTIFY_SETTINGS = ("webhook_url", "webhook_url_env", "map_url")
+WKT_POLYGON = re.compile(r"^\s*(MULTI)?POLYGON\s*\(", re.I)
+Polygons = list[list[list[tuple[float, float]]]]  # polygons -> rings -> (lon, lat)
 
 
 class TeamError(ValueError):
@@ -53,11 +68,41 @@ class Deployment:
         return self.deploy_on <= ts and (self.deploy_off is None or ts < self.deploy_off)
 
 
+@dataclass(frozen=True)
+class AlertRule:
+    """One [[alert]] table. Kind-specific settings are None for the other kinds."""
+    id: str  # the table's id, else "<kind>-<n>" (n: its place among the [[alert]] tables, from 1)
+    kind: str  # silence | geofence | stationary
+    name: str
+    severity: str  # info | warning | critical
+    animals: tuple[str, ...] = ()  # only these animals, or
+    species: tuple[str, ...] = ()  # only these species; neither: every deployment
+    hours: float | None = None  # silence, stationary
+    radius_m: float | None = None  # stationary
+    on: str | None = None  # geofence: enter | exit
+    area_wkt: str | None = None  # geofence: POLYGON or MULTIPOLYGON, lon/lat
+    area_name: str | None = None
+
+    def applies(self, d: Deployment) -> bool:
+        if self.animals:
+            return d.animal in self.animals
+        return not self.species or d.species in self.species
+
+    def settings(self) -> dict[str, Any]:
+        """The rule as stated, for storage: a rule whose settings change is evaluated afresh (see alerts.py)."""
+        return {k: v for k, v in {
+            "kind": self.kind, "name": self.name, "severity": self.severity, "animals": list(self.animals),
+            "species": list(self.species), "hours": self.hours, "radius_m": self.radius_m, "on": self.on,
+            "area": self.area_wkt, "area_name": self.area_name}.items() if v not in (None, [])}
+
+
 @dataclass
 class Team:
     study: dict[str, Any]
     deployments: list[Deployment]
     feeds: dict[str, dict[str, str]] = field(default_factory=dict)  # vendor -> settings, from [feeds.<vendor>]
+    alerts: list[AlertRule] = field(default_factory=list)
+    notify: dict[str, str] = field(default_factory=dict)  # [notify]: webhook_url or webhook_url_env, map_url
 
     def __post_init__(self) -> None:
         self._by_tag: dict[tuple[str, str], list[Deployment]] = {}
@@ -190,6 +235,215 @@ def _feeds(tables: Any) -> dict[str, dict[str, str]]:
     return feeds
 
 
+class _AreaError(ValueError):
+    pass
+
+
+def _number(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError(value)
+    return number
+
+
+def _area_wkt(polygons: Polygons) -> str:
+    """Normalised WKT: one polygon as POLYGON, several as MULTIPOLYGON. Validity beyond the rings (a ring that
+    crosses itself, overlapping polygons) is checked by PostGIS when the rule is evaluated."""
+    for rings in polygons:
+        for ring in rings:
+            if len(ring) < 4:
+                raise _AreaError("a ring needs at least 4 points (the first repeated at the end)")
+            if ring[0] != ring[-1]:
+                raise _AreaError(f"a ring is not closed: it starts at {ring[0][0]:g} {ring[0][1]:g} and ends at "
+                                 f"{ring[-1][0]:g} {ring[-1][1]:g}")
+            for x, y in ring:
+                if not (-180 <= x <= 180 and -90 <= y <= 90):
+                    raise _AreaError(f"has {x:g} {y:g}, outside -180..180, -90..90 (lon lat order)")
+    texts = ["(" + ",".join("(" + ",".join(f"{x:g} {y:g}" for x, y in ring) + ")" for ring in rings) + ")"
+             for rings in polygons]
+    return f"POLYGON{texts[0]}" if len(texts) == 1 else f"MULTIPOLYGON({','.join(texts)})"
+
+
+def _parse_wkt(text: str) -> Polygons:
+    """POLYGON((x y, ...), (hole)) or MULTIPOLYGON(((...)), ((...))) into polygons of rings of (lon, lat). Raises
+    ValueError on anything else (Z or M coordinates included)."""
+    head = WKT_POLYGON.match(text)
+    tokens = re.findall(r"[(),]|[^\s(),]+", text[head.end() - 1:])
+    pos = 0
+
+    def take(expected: str | None = None) -> str:
+        nonlocal pos
+        if pos >= len(tokens) or (expected and tokens[pos] != expected):
+            raise ValueError(text)
+        pos += 1
+        return tokens[pos - 1]
+
+    def group(item: Callable[[], Any]) -> list:  # "(" item ("," item)* ")"
+        take("(")
+        items = [item()]
+        while tokens[pos:pos + 1] == [","]:
+            take(",")
+            items.append(item())
+        take(")")
+        return items
+
+    def point() -> tuple[float, float]:
+        x, y = _number(take()), _number(take())
+        return x, y
+
+    def polygon() -> list[list[tuple[float, float]]]:
+        return group(lambda: group(point))
+
+    polygons = group(polygon) if head.group(1) else [polygon()]
+    if pos != len(tokens):
+        raise ValueError(text)
+    return polygons
+
+
+def _geojson_polygons(obj: Any) -> Polygons:
+    """Every Polygon and MultiPolygon in a GeoJSON geometry, Feature or FeatureCollection."""
+    if not isinstance(obj, dict):
+        return []
+    kind = obj.get("type")
+    if kind == "FeatureCollection":
+        return [p for f in obj.get("features") or [] for p in _geojson_polygons(f)]
+    if kind == "Feature":
+        return _geojson_polygons(obj.get("geometry"))
+    if kind == "GeometryCollection":
+        return [p for g in obj.get("geometries") or [] for p in _geojson_polygons(g)]
+    coords = obj.get("coordinates")
+    polygons = [coords] if kind == "Polygon" else coords if kind == "MultiPolygon" else []
+    try:
+        return [[[(_number(p[0]), _number(p[1])) for p in ring] for ring in rings] for rings in polygons]
+    except (TypeError, ValueError, IndexError, KeyError):
+        raise _AreaError("has coordinates that are not [lon, lat] numbers")
+
+
+def _area(value: Any, base: Path) -> tuple[str, str | None]:
+    """(WKT, the file's stem or None) from inline WKT, or from a GeoJSON file path relative to the team file."""
+    if not isinstance(value, str) or not value.strip():
+        raise _AreaError("must be WKT (POLYGON((lon lat, ...))) or the path of a GeoJSON file")
+    if WKT_POLYGON.match(value):
+        try:
+            polygons = _parse_wkt(value)
+        except ValueError:
+            raise _AreaError(f"{value[:60]!r} is not a polygon (POLYGON((lon lat, ...)) or MULTIPOLYGON)")
+        return _area_wkt(polygons), None
+    path = base / value
+    if not path.is_file():
+        raise _AreaError(f"{value[:60]!r} is neither WKT (POLYGON((lon lat, ...))) nor an existing GeoJSON file "
+                         "(paths are relative to the team file)")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise _AreaError(f"{value} is not valid JSON: {exc}")
+    polygons = _geojson_polygons(data)
+    if not polygons:
+        raise _AreaError(f"{value} has no Polygon or MultiPolygon")
+    return _area_wkt(polygons), path.stem
+
+
+def _positive(table: dict, name: str, where: str) -> float:
+    value = table.get(name)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
+        raise TeamError(f"{where}: {name} must be a number above 0, got {value!r}")
+    return float(value)
+
+
+def _names(table: dict, name: str, where: str, known: set[str], what: str) -> tuple[str, ...]:
+    value = table.get(name, [])
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise TeamError(f'{where}: {name} must be a list of names, such as {name} = ["..."]')
+    for v in value:
+        if v not in known:  # a typo would otherwise match nothing, and the rule would never fire
+            raise TeamError(f"{where}: {name}: {v} is not {what} in this file")
+    return tuple(value)
+
+
+def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> AlertRule:
+    if not isinstance(table, dict):
+        raise TeamError(f"alert {n}: must be an [[alert]] table")
+    if "kind" not in table:
+        raise TeamError(f"alert {n}: missing kind")
+    kind = table["kind"]
+    if kind not in ALERT_SETTINGS:
+        raise TeamError(f"alert {n}: unknown kind {kind!r} (one of {', '.join(ALERT_SETTINGS)})")
+    rule_id = _text(table, "id", f"alert {n}") if "id" in table else f"{kind}-{n}"
+    if not STUDY_ID.match(rule_id):  # it goes into keys and the map link
+        raise TeamError(f"alert {n}: id {rule_id!r} may only use letters, digits, '.', '_' and '-'")
+    where = f"alert {n} ({rule_id})"
+    settings = ALERT_SETTINGS[kind]
+    for name in table:
+        if name not in settings and name not in ALERT_COMMON:
+            raise TeamError(f"{where}: unknown setting {name} (a {kind} rule takes "
+                            f"{', '.join([*settings, *ALERT_COMMON[1:]])})")
+    for name, required in settings.items():
+        if required and name not in table:
+            raise TeamError(f"{where}: missing {name}")
+    severity = table.get("severity", "warning")
+    if severity not in SEVERITIES:
+        raise TeamError(f"{where}: severity must be one of {', '.join(SEVERITIES)}, got {severity!r}")
+    if "animals" in table and "species" in table:
+        raise TeamError(f"{where}: give animals or species, not both")
+    animals = _names(table, "animals", where, {d.animal for d in deployments}, "an animal")
+    species = _names(table, "species", where, {d.species for d in deployments}, "the species of an animal")
+    rule: dict[str, Any] = {name: _positive(table, name, where) for name in ("hours", "radius_m") if name in settings}
+    if kind == "geofence":
+        if table["on"] not in ("enter", "exit"):
+            raise TeamError(f'{where}: on must be "enter" or "exit", got {table["on"]!r}')
+        try:
+            wkt, stem = _area(table["area"], base)
+        except _AreaError as exc:
+            raise TeamError(f"{where}: area {exc}") from None
+        area_name = _text(table, "area_name", where) if "area_name" in table else stem
+        rule.update(on=table["on"], area_wkt=wkt, area_name=area_name)
+    name = _text(table, "name", where) if "name" in table else rule_id
+    return AlertRule(rule_id, kind, name, severity, animals, species, **rule)
+
+
+def _alerts(tables: Any, deployments: list[Deployment], base: Path) -> list[AlertRule]:
+    if tables is None:
+        return []
+    if not isinstance(tables, list):
+        raise TeamError("alerts must be [[alert]] tables")
+    rules, seen = [], set()
+    for n, table in enumerate(tables, start=1):
+        rule = _alert(table, n, deployments, base)
+        if rule.id in seen:
+            raise TeamError(f"alert {n}: id {rule.id!r} is used twice (an id names one rule's alerts)")
+        seen.add(rule.id)
+        rules.append(rule)
+    return rules
+
+
+def _notify(table: Any) -> dict[str, str]:
+    """[notify]. Values are never echoed in errors: a webhook URL often carries a secret token."""
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise TeamError("notify must be a [notify] table")
+    for name in table:
+        if name not in NOTIFY_SETTINGS:
+            raise TeamError(f"[notify]: unknown setting {name} (expected {', '.join(NOTIFY_SETTINGS)})")
+    if "webhook_url" in table and "webhook_url_env" in table:
+        raise TeamError("[notify]: give webhook_url or webhook_url_env, not both")
+    notify = {}
+    for name in ("webhook_url", "map_url"):
+        if name in table:
+            value = table[name]
+            if not isinstance(value, str) or not re.match(r"^https?://[^\s/]+", value.strip()):
+                raise TeamError(f"[notify]: {name} must be an http(s) URL")
+            notify[name] = value.strip()
+    if "webhook_url_env" in table:
+        value = table["webhook_url_env"]
+        if not isinstance(value, str) or not ENV_NAME.match(value):
+            raise TeamError("[notify]: webhook_url_env must name an environment variable (capitals, digits and _)")
+        notify["webhook_url_env"] = value
+    return notify
+
+
 def load_team(path: str | Path) -> Team:
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -201,4 +455,5 @@ def load_team(path: str | Path) -> Team:
         raise TeamError("deployments must be [[deployment]] tables")
     deployments = [_deployment(t, n) for n, t in enumerate(tables, start=1)]
     _check_overlaps(deployments)
-    return Team(study, deployments, _feeds(data.get("feeds")))
+    return Team(study, deployments, _feeds(data.get("feeds")),
+                _alerts(data.get("alert"), deployments, Path(path).parent), _notify(data.get("notify")))

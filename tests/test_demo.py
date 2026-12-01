@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+from animalcentral import alerts
 from animalcentral.mapping import map_source
 from animalcentral.qc import run_qc
 from animalcentral.team import load_team
@@ -113,3 +114,40 @@ def test_lh03_stays_within_200_m_for_six_days(demo_db):
             start += 1
         best = max(best, good[i]["ts"] - good[start]["ts"])
     assert best >= timedelta(days=6)
+
+
+@pytest.mark.db
+def test_demo_alerts_are_exactly_the_three_scenarios(demo_db):
+    db, _ = demo_db
+    team = load_team(DEMO / "team.toml")
+    found = alerts.rebuild(db, team, datetime(2026, 11, 13, tzinfo=UTC))
+
+    def episodes():
+        return db.execute(
+            "select i.source_individual_id as animal, a.rule_id, a.severity, a.opened_at, a.closed_at, a.close_reason "
+            "from ops.alert a join canonical.deployment d on d.uid = a.deployment_uid "
+            "join canonical.individual i on i.uid = d.individual_uid order by animal, a.opened_at").fetchall()
+    rows = episodes()
+    assert [(r["animal"], r["rule_id"], r["severity"], r["close_reason"]) for r in rows] == [
+        ("LH-01", "kitty-hawk-wea", "warning", "left the area"),
+        ("LH-02", "turtle-silence", "warning", "deployment ended"),
+        ("LH-03", "turtle-stationary", "critical", "moved more than 200 m")]
+    lh01, lh02, lh03 = rows
+
+    def day(ts):
+        return ts.astimezone(UTC).strftime("%d %b")
+    assert (day(lh01["opened_at"]), day(lh01["closed_at"])) == ("12 Aug", "18 Aug")
+    assert datetime(2024, 9, 16, tzinfo=UTC) <= lh02["opened_at"] <= datetime(2024, 9, 16, 6, 40, tzinfo=UTC)
+    assert lh02["closed_at"] == datetime(2024, 11, 30, tzinfo=UTC)
+    assert (day(lh03["opened_at"]), day(lh03["closed_at"])) == ("20 Aug", "27 Aug")
+    assert len(found) == 6 and not alerts.pending(db, team)  # history: nothing to send
+    assert alerts.rebuild(db, team, datetime(2026, 11, 13, tzinfo=UTC)) and episodes() == rows  # deterministic
+
+
+def test_demo_area_file_is_the_approximate_outline_and_says_so():
+    import json
+    data = json.loads((DEMO / make_demo().WEA_FILE).read_text(encoding="utf-8"))
+    (feature,) = data["features"]
+    assert "APPROXIMATE" in feature["properties"]["note"] and "not the official" in feature["properties"]["note"]
+    rule = next(r for r in load_team(DEMO / "team.toml").alerts if r.kind == "geofence")
+    assert rule.area_wkt == make_demo().WEA_WKT
