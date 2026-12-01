@@ -87,6 +87,13 @@ hours = 72
 severity = "critical"
 species = ["Caretta caretta"]
 
+[[alert]]
+id = "osprey-battery"
+kind = "battery"
+name = "Osprey collar battery low"
+below_v = 3.4
+species = ["Pandion haliaetus"]
+
 # Alert openings and closings are printed by watch and `alerts --notify`, and POSTed as JSON to
 # webhook_url when it is set.
 [notify]

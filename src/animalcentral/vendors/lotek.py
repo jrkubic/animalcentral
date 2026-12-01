@@ -123,7 +123,8 @@ def parse(text: str, date_order: str | None = None) -> Parsed:
                   "temp_c": num(t.get(row, "Temp [C]", "Temp", "Temperature", "Temperature (Celcius)")),
                   "satellites": int(sats.group(1)) if sats else (int(sats_col) if sats_col and sats_col.isdigit()
                                                                  else None),
-                  "validated": t.get(row, "Validated")}
+                  "validated": t.get(row, "Validated"),
+                  "main_v": num(t.get(row, "Main [V]")), "backup_v": num(t.get(row, "Back [V]"))}
         out.add(tag=t.get(row, *TAG_COLUMNS) or fallback_tag, ts=ts, lon=t.get(row, "Longitude"),
                 lat=t.get(row, "Latitude"), sensor="gps", fix_type=status or "GPS", extras=extras)
     return out

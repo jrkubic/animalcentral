@@ -44,21 +44,25 @@ POLYGON((-75.34 36.2,-75.1 36.17,-75.07 36.4,-75.31 36.43,-75.34 36.2))
 
 ## Alerts
 
-`team.toml` has three `[[alert]]` rules, all for the turtles. `animalcentral alerts demo/team.toml --rebuild` finds
-exactly these episodes (`tests/test_demo.py` checks the set), and the map shows them in its Alerts panel:
+`team.toml` has four `[[alert]]` rules: three for the turtles and one for the ospreys' collar batteries.
+`animalcentral alerts demo/team.toml --rebuild` finds exactly these episodes (`tests/test_demo.py` checks the set),
+and the map shows them in its Alerts panel:
 
 | Animal | Rule | Opens | Closes |
 |---|---|---|---|
 | LH-01 | `kitty-hawk-wea`: geofence, enter (warning) | 12 Aug 2024, first fix inside | 18 Aug, first fix outside |
 | LH-02 | `turtle-silence`: 48 h (warning) | 16 Sep, 48 h after the last fix (14 Sep) | 30 Nov, deployment ends |
 | LH-03 | `turtle-stationary`: 200 m, 72 h (critical) | 20 Aug, first fix of the still spell | 27 Aug, moved 200+ m |
+| OS-02 | `osprey-battery`: under 3.4 V, 3 readings (warning) | 5 Oct, first of 3 low readings in a row | still open |
 
 Nothing else fires. The shark's and the seal's tags report too rarely for a 48 h silence rule, and the shark swims
-through the wind energy area, so the rules are restricted to `species = ["Caretta caretta"]`. The silence rule counts
+through the wind energy area, so those rules are restricted to `species = ["Caretta caretta"]`. The battery rule reads
+the Lotek collars' `Main [V]` column: OS-01's stays between 3.48 and 3.56 V. The silence rule counts
 the turtles' QC-flagged class B and Z fixes (a poor position still shows that the tag transmits); the geofence and
 stationary rules ignore them. `[notify]` has a commented-out `webhook_url`: set it to receive each alert opening and
 closing as JSON from `watch` or `alerts --notify`. The commented-out `[thingsboard]` table pushes the seven tags to
-ThingsBoard as devices, with their fixes as telemetry; every demo alert has closed by now, so it raises no alarms.
+ThingsBoard as devices, with their fixes as telemetry (and the ospreys' battery voltage), and raises OS-02's
+battery alert as an alarm.
 
 ## Ospreys (*Pandion haliaetus*), Lotek GPS collars, September-October 2024
 
@@ -66,7 +70,7 @@ Hourly GPS fixes from 1 September to 10 October 2024 (a few scheduled fixes fail
 daylight, rest at night and on the odd stopover day, and fly through the night only over open water.
 
 - **OS-01** (Device ID 45021): Leaves the Pamlico Sound nest area on 12 September, flies down the coast and through Florida, Cuba and Hispaniola, crosses the Caribbean overnight and winters in the Venezuelan llanos.
-- **OS-02** (Device ID 45022): Leaves Lake Mattamuskeet on 19 September on a similar route, crosses from Haiti to the Paraguaná peninsula and ends the season in the Roraima savannas of northern Brazil.
+- **OS-02** (Device ID 45022): Leaves Lake Mattamuskeet on 19 September on a similar route, crosses from Haiti to the Paraguaná peninsula and ends the season in the Roraima savannas of northern Brazil. Its collar's main battery fades from 1 October (the `osprey-battery` alert).
 
 ## Sandbar shark (*Carcharhinus plumbeus*), Argos (ArgosWS getCsv), May-November 2024
 

@@ -571,3 +571,20 @@ def test_a_fix_moved_to_another_deployment_is_posted_to_its_device(db, make_team
     assert sorted(tb.telemetry[tb.device("LH-01")["id"]["id"]]) == [thingsboard.ms(T0 + H)]
     assert sorted(tb.telemetry[tb.device("OS-01")["id"]["id"]]) == [thingsboard.ms(T0 + 2 * H)]
     assert push(db, team).posted == 0
+
+
+@pytest.mark.db
+def test_the_battery_voltage_goes_with_the_fix(db, make_team, tb):
+    from psycopg.types.json import Jsonb
+    team = make_team()
+    seed(db, team, "LH-01", 1, 2)
+    db.execute("insert into raw.record (source, kind, source_key, payload) values ('team', 'fix', 'LH-01:1', %s)",
+               (Jsonb({"row": {"extras": {"main_v": 3.41}}}),))
+    db.commit()
+    push(db, team)
+    points = tb.telemetry[tb.device("LH-01")["id"]["id"]]
+    assert points[thingsboard.ms(T0 + H)]["battery_v"] == 3.41 and "battery_v" not in points[thingsboard.ms(T0 + 2 * H)]
+    db.execute("update raw.record set payload = %s where source_key = 'LH-01:1'",
+               (Jsonb({"row": {"extras": {"main_v": 3.30}}}),))
+    db.commit()
+    assert push(db, team).posted == 1 and points[thingsboard.ms(T0 + H)]["battery_v"] == 3.30

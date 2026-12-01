@@ -2,8 +2,9 @@
 
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
 deployment window, with fixes after `now` left out, so the same data always gives the same episodes. Geofence and
-stationary rules also leave out QC-flagged fixes, whose positions are not to be trusted; silence counts them, since a
-class B fix is a poor position but still proof that the tag transmits (with 40% of turtle Argos fixes flagged B or
+stationary rules also leave out QC-flagged fixes, whose positions are not to be trusted; silence and battery count
+them, since a class B fix is a poor position but still proof that the tag transmits (and a voltage reading is a
+voltage reading) (with 40% of turtle Argos fixes flagged B or
 Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily). Team data is small, so this runs
 in Python over every fix each time.
 
@@ -47,7 +48,8 @@ class Fix:
     lon: float
     lat: float
     inside: bool = False  # geofence rules: the fix lies in the rule's area (PostGIS decides, see evaluate)
-    flagged: bool = False  # carries QC flags: only silence uses it (see the module docstring)
+    flagged: bool = False  # carries QC flags: only silence and battery use it (see the module docstring)
+    volts: float | None = None  # the tag's main battery voltage with this fix, where the vendor reports it (Lotek)
 
 
 @dataclass(frozen=True)
@@ -141,9 +143,42 @@ def _stationary(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime)
     return found
 
 
+def _battery(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> list[Episode]:
+    """The main battery below `below_v` for `readings` readings in a row (one reading can dip in the cold). Opens at
+    the first low reading of the run and closes at the first of `readings` good ones in a row. Only fixes that carry
+    a voltage count: Lotek's Main [V]; the other vendors' location data has none, so the rule never opens there."""
+    n, found = rule.readings or 1, []
+    low: list[Fix] = []
+    good: list[Fix] = []
+    current: Fix | None = None
+    last: Fix | None = None
+
+    def details(start: Fix, end: Fix) -> dict[str, Any]:
+        return {"below_v": rule.below_v, "readings": n, "volts": start.volts, "last_volts": end.volts}
+
+    for f in (f for f in fixes if f.volts is not None):
+        if f.volts < rule.below_v:
+            good, last = [], f
+            low.append(f)
+            if current is None and len(low) == n:
+                current = low[0]
+        else:
+            low = []
+            if current is not None:
+                good.append(f)
+                if len(good) == n:
+                    found.append(Episode(current.ts, current, good[0].ts, f"battery back above {rule.below_v:g} V",
+                                         details(current, last)))
+                    current, good = None, []
+    if current is not None:
+        found.append(Episode(current.ts, current, details=details(current, last)))
+    return found
+
+
 RULES: dict[str, Callable[[AlertRule, Deployment, list[Fix], datetime], list[Episode]]] = {
-    "silence": _silence, "geofence": _geofence, "stationary": _stationary}
-COUNTS_FLAGGED = {"silence"}  # rules about the tag transmitting, not about where the animal is
+    "silence": _silence, "geofence": _geofence, "stationary": _stationary, "battery": _battery}
+# Rules about the tag rather than where the animal is: a QC-flagged position says nothing against them.
+COUNTS_FLAGGED = {"silence", "battery"}
 
 
 def episodes(rule: AlertRule, d: Deployment, fixes: Iterable[Fix], now: datetime) -> list[Episode]:
@@ -171,10 +206,11 @@ def utcnow() -> datetime:
 # edges would differ by metres. Areas crossing the antimeridian are not supported.
 FIXES_SQL = """
 select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat,
-       cardinality(e.qc_flags) > 0 as flagged,
+       cardinality(e.qc_flags) > 0 as flagged, (r.payload #>> '{row,extras,main_v}')::float8 as volts,
        array(select r.rule_id from ops.alert_rule r
              where r.study_uid = e.study_uid and r.area is not null and ST_Covers(r.area, e.geom)) as inside
 from canonical.event e
+left join raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id
 where e.study_uid = %s and e.sensor_type not in ('acoustic', 'deployment')
 """
 UPSERT_RULE = """
@@ -197,6 +233,9 @@ def message(rule: AlertRule, d: Deployment, ep: Episode) -> str:
     if rule.kind == "geofence":
         area = rule.area_name or rule.name
         return f"{d.animal} entered {area}" if rule.on == "enter" else f"{d.animal} left {area}"
+    if rule.kind == "battery":
+        return (f"{d.animal}: tag battery at {ep.fix.volts:.2f} V, under {rule.below_v:g} V for {rule.readings} "
+                "readings in a row")
     return (f"{d.animal} has stayed within {rule.radius_m:g} m for {rule.hours:g} h or more (possible mortality or "
             "a shed tag)")
 
@@ -240,7 +279,7 @@ def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
     for rule in team.alerts:
         for d in team.deployments:
             uid = deployment_uid(team.key(d))
-            fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"])
+            fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"], r["volts"])
                      for r in by_dep.get(uid, ())]
             for ep in episodes(rule, d, fixes, now):
                 found[(rule.id, uid, ep.opened_at)] = (rule, d, ep)

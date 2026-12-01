@@ -128,6 +128,11 @@ radius_m = 200
 hours = 72
 severity = "critical"
 
+[[alert]]
+kind = "battery"                     # the tag's main battery under below_v for `readings` readings in a row
+below_v = 3.4
+readings = 3                         # optional (the default); closes after as many good readings in a row
+
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
 map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
@@ -144,6 +149,10 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
   rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
   transmits. A tag that never reported is silent from its `deploy_on`. A fix on the edge of an area is inside. An
   alert still open when its deployment ends is closed then.
+- **Battery** reads the voltage that comes with each fix: today that is Lotek's `Main [V]` (files and the Web
+  Service), so the rule never opens for other vendors' tags. Wildlife Computers' `-Status.csv` files and Argos sensor
+  data may carry voltages too; neither is read yet. Several readings in a row are needed because one reading can dip
+  in the cold. Files imported before this rule existed carry no voltage: import them again.
 - **Notifications** go out only from live runs: every `watch` cycle (an `alerts` step after QC) and
   `alerts --notify`. Other runs record what they find as dealt with, and a rule's first evaluation (a new rule, or
   one whose settings changed) is silent, so a team's history never fires. A plain `alerts` while `watch` runs

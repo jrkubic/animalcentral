@@ -97,6 +97,7 @@ opened_at, closed_at, the triggering fix, and a message. There is at most one op
 | `silence` | no fix for `hours` while deployed | a fix arrives | tag failure, battery, animal died out of view |
 | `geofence` (`on = "enter"` or `"exit"`) | a fix enters (or leaves) a polygon (`area` = WKT or a GeoJSON file) | the animal is back outside (or inside) | wind-lease areas, shipping lanes, protected areas, fisheries closures |
 | `stationary` | every fix in the last `hours` is within `radius_m` | a fix outside the radius | possible mortality or a dropped tag |
+| `battery` (added 2026-12-01) | `readings` voltages in a row under `below_v` | as many readings at or above it | a tag about to go dark: recover or replace it while it still reports |
 
 Rules run over deployed fixes only, with QC-flagged fixes ignored. They can be replayed: `alerts --rebuild` drops a
 team's alerts and walks its history, which is how the demo's alerts are made.
@@ -169,3 +170,6 @@ The page reads alerts from `GET /api/alerts`. It shows open alerts as markers an
    same on all three; the dashboards differ. *Answered 2026-12-01:* CE self-hosted, latest (4.4), for a personal,
    non-commercial project, which makes the limit 1,000 devices. PE and Cloud's free tiers stop at 100 and 5 devices.
 4. **Alert delivery.** Webhook only, or also email or SMS? ThingsBoard can send those from its rule chain.
+   *Answered 2026-12-01:* the webhook is enough. Email, SMS and Slack are left to ThingsBoard's notification rules,
+   or a follow-up if someone asks; this is a personal tool. More rule kinds: low battery added (Lotek voltages);
+   unusual movement (#7) and returned to land (#8) filed as follow-ups.

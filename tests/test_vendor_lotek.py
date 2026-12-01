@@ -21,7 +21,7 @@ def test_web_service_csv_drops_rows_without_a_fix():
     assert first == {"tag": "45001", "ts": datetime(2024, 9, 14, 13, 0, 12, tzinfo=UTC), "lon": -76.5023456,
                      "lat": 35.4012345, "sensor": "gps", "lc": None, "error_m": None, "fix_type": "3D-V Fix",
                      "extras": {"device_name": "Osprey A", "fix_status": "3D-V Fix", "dop": 1.8,
-                                "altitude_m": 512.4, "temp_c": 24.0}}
+                                "altitude_m": 512.4, "temp_c": 24.0, "main_v": 3.52, "backup_v": 3.6}}
     # LiteTrack statuses are padded and carry the satellite count
     assert kf["fix_type"] == "4 or more SV KF (6 SVs)" and kf["extras"]["satellites"] == 6
     assert ls["ts"] == datetime(2024, 9, 15, 17, 0, 44, tzinfo=UTC) and ls["extras"]["satellites"] == 4
