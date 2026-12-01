@@ -590,31 +590,31 @@ def test_the_battery_voltage_goes_with_the_fix(db, make_team, tb):
     assert push(db, team).posted == 1 and points[thingsboard.ms(T0 + H)]["battery_v"] == 3.30
 
 
-def test_the_committed_dashboard_shows_the_devices_and_keys_the_sink_writes():
+def test_the_committed_dashboard_follows_animal_tags_by_type_and_species_and_reads_keys_the_sink_writes():
     from pathlib import Path
-    board = json.loads((Path(__file__).resolve().parents[1] / "thingsboard" / "animalcentral-dashboard.json")
+    board = json.loads((Path(__file__).resolve().parents[1] / "thingsboard" / "wildlife-monitoring-dashboard.json")
                        .read_text(encoding="utf-8"))
     config = board["configuration"]
-    (alias,) = config["entityAliases"].values()
-    assert alias["filter"] == {"type": "deviceType", "resolveMultiple": True, "deviceTypes": [thingsboard.DEVICE_TYPE],
-                               "deviceNameFilter": ""}
-    widgets = {w["typeFullFqn"]: w for w in config["widgets"].values()}
-    assert set(widgets) == {"system.route_map", "system.cards.entities_table", "system.alarm_widgets.alarms_table",
-                            "system.time_series_chart"}
-    used = set()
-    for w in widgets.values():
-        sources = w["config"].get("datasources", []) + [w["config"].get("alarmSource") or {}]
-        for trip in w["config"]["settings"].get("trips", []):
-            sources.append({"entityAliasId": trip["dsEntityAliasId"],
-                            "dataKeys": [trip["xKey"], trip["yKey"], *trip["additionalDataKeys"]]})
-        for s in sources:
-            if s.get("dataKeys") and s.get("type") != "function":
-                assert s["entityAliasId"] == alias["id"]
-                used |= {k["name"] for k in s["dataKeys"] if k["type"] in ("timeseries", "attribute")}
+    for alias in config["entityAliases"].values():  # no device ids: a new tag, or a remade device, shows up
+        kind = alias["filter"]["type"]
+        assert kind in ("deviceType", "stateEntity"), alias["alias"]
+        if kind == "deviceType":
+            assert alias["filter"]["deviceTypes"] == [thingsboard.DEVICE_TYPE]
+        else:
+            assert alias["filter"].get("defaultStateEntity") is None
+    groups = {f["filter"]: f["keyFilters"][0] for f in config["filters"].values()}
+    assert {g["key"]["key"] for g in groups.values()} == {"species"}
     from animalcentral.team import Deployment, Team
     d = Deployment("1", "lotek", "OS-01", "Pandion haliaetus", T0, None)
     team = Team({"id": "t", "title": "T", "license": "L"}, [d])
-    written = set(thingsboard.KEYS) | set(thingsboard.attributes(team, d))
+    written = set(thingsboard.KEYS) | set(thingsboard.attributes(team, d)) | {"active"}  # active: ThingsBoard's own
+    used = set()
+    for w in config["widgets"].values():
+        settings = w["config"].get("settings") or {}
+        sources = list(w["config"].get("datasources") or [])
+        for item in settings.get("markers", []) + settings.get("trips", []):
+            sources.append({"dataKeys": [item[k] for k in ("xKey", "yKey") if item.get(k)]
+                            + item.get("additionalDataKeys", [])})
+        for s in sources:
+            used |= {k["name"] for k in s.get("dataKeys", []) if k["type"] in ("timeseries", "attribute")}
     assert used <= written and {"latitude", "longitude", "battery_v", "species"} <= used  # no key the sink never writes
-    layout = config["states"]["default"]["layouts"]["main"]["widgets"]
-    assert set(layout) == set(config["widgets"])

@@ -211,23 +211,23 @@ administrator), create an API key for that user, and put it in `.env` as `TB_API
   at 90% of `device_limit`. Ended deployments keep their devices unless `prune_after_days` is set; their fixes stay
   in the database either way. Devices of deployments you take out of the team file are listed, never deleted.
 
-**A ready-made dashboard.** `thingsboard/animalcentral-dashboard.json` shows every `animal-tag` device:
-- a map of each animal's track, one colour per animal, with a popup per fix (time, Argos class, QC flags, battery);
-- a table of the animals with their latest fix and battery voltage;
-- the alarms from your alert rules, with acknowledge and clear;
-- a chart of each collar's battery voltage.
+**A ready-made dashboard.** `thingsboard/wildlife-monitoring-dashboard.json` (the Wildlife Monitoring & Tracking
+Center) shows every `animal-tag` device. Import it under Dashboards, +, Import dashboard.
+- **Header:** tags tracked, tags with a fix in the last 48 h, the collars' mean battery voltage, marine and land
+  counts.
+- **Central Operations:** a map of the latest positions, a table of every tag (species, vendor, Argos class, battery,
+  error radius, QC flags, age of the last fix), the battery voltage chart and the alarms.
+- **Marine Wildlife and Land & Avian:** the same by group. The groups are dashboard filters on the `species`
+  attribute (Filters in the toolbar): add a species there when you tag a new one.
+- **Animal details** (click a row or an alarm): the deployment, the latest fix, and a trajectory replay with the fix
+  history.
 
-Import it under Dashboards, +, Import dashboard, or create or update it from the command line:
+Battery thresholds match the demo's alert rule: under 3.4 V is critical, under 3.5 V is a watch. Change both here
+and in the team file's `below_v` if your collars differ. The alarm table covers a year, so an alarm still open after
+months stays in view. The range buttons (7d to 1y) set the battery chart and the trajectory; the demo's tracks are
+from 2024, so pick Custom to see them.
 
-```
-uv run --env-file .env python scripts/thingsboard_dashboard.py --upload    # regenerates the JSON from this ThingsBoard
-```
-
-It opens on the last 30 days; pick an earlier window in the dashboard's time bar to see older tracks (the demo's are
-from 2024). The script builds every widget from the defaults of the ThingsBoard it reads, so run it again after
-upgrading ThingsBoard.
-
-![The dashboard over the demo's 2024 season](docs/img/tb-dashboard.png)
+![The Wildlife Monitoring & Tracking Center with the demo team](docs/img/tb-dashboard.png)
 
 ## Running it on a Raspberry Pi
 
