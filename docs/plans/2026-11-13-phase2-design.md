@@ -116,6 +116,24 @@ The page reads alerts from `GET /api/alerts`. It shows open alerts as markers an
     closes.
   - **Local stack:** a `thingsboard` Docker Compose profile (ThingsBoard CE with Postgres) runs it locally.
 
+  As built (2026-12-01, `animalcentral.thingsboard`), against ThingsBoard CE 4.4.1. Three changes from the plan
+  above:
+  - **Not a cursor but a record of each fix as posted** (`ops.sink_event`, with a digest). A time cursor would miss
+    late Argos fixes and QC flags that change after a push. The record also lets a removed fix be deleted, and a
+    device made anew (a reset ThingsBoard) gets its whole history.
+  - **Alarms mirror the open alerts instead of the notifier transitions.** Each push makes a device's active alarms
+    match its open alerts. A team that adds ThingsBoard later sees what is open now, and a ThingsBoard outage never
+    holds up the webhook. The cost: an alert that opens and closes between two pushes never becomes an alarm. Two
+    rules with one name get "<name> (<id>)" as alarm type, since ThingsBoard merges a device's active alarms of one
+    type.
+  - **Pruning and a device count.** CE 4.4 is under BUSL 1.1. It is free for non-commercial use up to 1,000 devices,
+    and for commercial use up to 100 on one server. Every device ThingsBoard holds counts, so a push warns at 90% of
+    `device_limit`. `prune_after_days` deletes the devices of long-ended deployments. Devices of deployments taken
+    out of the team file are never deleted, only listed.
+
+  Live run (2026-12-01, local CE 4.4.1): the demo team pushed as 7 devices and all 3,754 fixes in 6 s, a second
+  push changed nothing, and its open alert was raised, cleared and raised again as the alerts changed.
+
 ## 7. Map and API
 
 - **Sources:** a "Your tags" source checkbox and colour (`team`, magenta).
@@ -148,5 +166,6 @@ The page reads alerts from `GET /api/alerts`. It shows open alerts as markers an
    authentication on our own API. Is a hosted, multi-team version on the roadmap? That needs auth and per-team row
    filtering.
 3. **ThingsBoard edition and hosting.** Is it CE self-hosted, ThingsBoard Cloud, or PE? Devices and alarms work the
-   same on all three; the dashboards differ.
+   same on all three; the dashboards differ. *Answered 2026-12-01:* CE self-hosted, latest (4.4), for a personal,
+   non-commercial project, which makes the limit 1,000 devices. PE and Cloud's free tiers stop at 100 and 5 devices.
 4. **Alert delivery.** Webhook only, or also email or SMS? ThingsBoard can send those from its rule chain.

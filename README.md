@@ -91,8 +91,9 @@ uv run animalcentral watch demo/team.toml --replay demo/ --once            # the
 
 - **Each cycle** pulls every feed since its cursor and imports what came the same way as `import` (same keys, so a
   fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data, runs its QC and
-  evaluates its alert rules, sending what changed (see Alerts). The map tiles are refreshed only after new fixes
-  arrive, at most every `--tiles-every` (default 60m).
+  evaluates its alert rules, sending what changed (see Alerts), then pushes to ThingsBoard when the team file has a
+  `[thingsboard]` table. The map tiles are refreshed only after new fixes arrive, at most every `--tiles-every`
+  (default 60m).
 - **A failing feed** (a refused login, a vendor outage) is reported and skipped; the others still run, and its
   cursor stays put, so the next cycle asks again. Within a feed, one failing device, platform or deployment does not
   stop the rest: they are imported and the run lists what failed. Every feed is a run in `animalcentral report`
@@ -154,6 +155,52 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
   `alerts` step fails (exit status 1 with `--once`). Errors name the webhook's host only.
 - **The map** draws open alerts as rings (red critical, amber warning) and the 20 most recently closed ones faintly,
   outlines geofence areas with dashes, and lists alerts in the panel. Click one to fly to it.
+
+## ThingsBoard
+
+`push thingsboard` hands a team's tags to [ThingsBoard](https://thingsboard.io) CE, an open IoT platform with
+dashboards, rule chains and alarm notifications (email, SMS, Slack). Each deployment becomes a device, its fixes
+become telemetry and its open alerts become alarms. `watch` pushes every cycle, after the alerts.
+
+```toml
+[thingsboard]
+url = "http://localhost:8080"
+api_key_env = "TB_API_KEY"           # a tenant administrator's API key (ThingsBoard 4.3 on), or instead:
+# username_env = "TB_USER"           #   a tenant administrator's login
+# password_env = "TB_PASSWORD"
+# prune_after_days = 90              # delete devices of deployments that ended this long ago (default: never)
+# device_limit = 1000                # warn at 90% of this (default 1000: CE's free non-commercial limit)
+```
+
+```
+docker compose --profile thingsboard run --rm -e INSTALL_TB=true -e LOAD_DEMO=true thingsboard   # once: about 2 min
+docker compose --profile thingsboard up -d thingsboard                                          # http://localhost:8080
+uv run --env-file .env animalcentral push thingsboard teams/my-project.toml
+```
+
+The first time you open `http://localhost:8080`, ThingsBoard asks for its free licence key (CE 4.4 on). The setup
+page links to the portal that issues it, then asks for a system administrator account. `LOAD_DEMO=true` adds the
+demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator (not the system
+administrator), create an API key for that user, and put it in `.env` as `TB_API_KEY`.
+
+- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, with the species as label. Server attributes hold
+  the study, animal, species, tag, vendor, `deploy_on`, `deploy_off` and licence. A device of that name that
+  animalcentral did not make is never taken over: the deployment is skipped and the run fails, naming it. (Your own
+  device for a deployment you edited, say a corrected `deploy_on`, is reused and gets the history again.)
+- **Telemetry** is each fix at its own time: `latitude`, `longitude`, `sensor_type`, `loc_quality` (Argos class),
+  `loc_error_m` and `qc_flags` (comma-separated; empty for a clean fix). Fixes go through the device API, so the
+  device profile's rule chain sees them as it would a tag's own upload. A fix is posted once, and again only when it
+  changes (new QC flags). A fix that is gone is deleted from ThingsBoard. A device made anew gets the deployment's
+  whole history.
+- **Alarms** mirror the open alerts: one per open alert, of type = the rule's name (plus its id when two rules
+  share a name), with severity CRITICAL, WARNING or INDETERMINATE (info). An alarm is updated in place when its
+  alert changes (`alerts --rebuild` does not raise it again) and cleared when the alert closes. Alarms that
+  ThingsBoard's own rules raise are left alone. An alert that opens and closes between two pushes reaches the
+  webhook and the log, but not ThingsBoard; an alarm you clear in ThingsBoard while its alert is open comes back.
+- **The licence counts every device** ThingsBoard holds, active or not. CE 4.4 is free for non-commercial use up to
+  1,000 devices, or commercial use up to 100 on one server (BUSL 1.1; earlier versions are Apache 2.0). A push warns
+  at 90% of `device_limit`. Ended deployments keep their devices unless `prune_after_days` is set; their fixes stay
+  in the database either way. Devices of deployments you take out of the team file are listed, never deleted.
 
 ## What is loaded (2026-11-12)
 

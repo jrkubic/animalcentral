@@ -1,5 +1,5 @@
-"""Where canonical events go. v1 has the CSV export; phase 2 adds a ThingsBoard sink
-(one device per deployment, events posted as telemetry) that implements the same protocol."""
+"""Where canonical events go: the CSV export. ThingsBoard, which needs devices and alarms as well as events, is
+animalcentral.thingsboard."""
 from __future__ import annotations
 
 import csv

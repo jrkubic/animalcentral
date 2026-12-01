@@ -1,9 +1,9 @@
 """A team's project file: one study and the deployments of its own tags (design §2).
 
-[study], [[deployment]], [feeds.<vendor>], [[alert]] and [notify] are read and validated here. A feed table names
-the environment variables that hold its credentials, never the credentials themselves. Alert rules are evaluated by
-animalcentral.alerts; a geofence area given as a GeoJSON file is read here, relative to the team file, and kept as
-WKT.
+[study], [[deployment]], [feeds.<vendor>], [[alert]], [notify] and [thingsboard] are read and validated here. A feed
+table, like [thingsboard], names the environment variables that hold its credentials, never the credentials
+themselves. Alert rules are evaluated by animalcentral.alerts; a geofence area given as a GeoJSON file is read here,
+relative to the team file, and kept as WKT.
 """
 from __future__ import annotations
 
@@ -41,6 +41,10 @@ ALERT_SETTINGS = {
 }
 ALERT_COMMON = ("kind", "id", "name", "severity", "animals", "species")
 NOTIFY_SETTINGS = ("webhook_url", "webhook_url_env", "map_url")
+THINGSBOARD_SETTINGS = ("url", "api_key_env", "username_env", "password_env", "prune_after_days", "device_limit")
+# ThingsBoard CE's free production use (BUSL 1.1 Additional Use Grant, 4.4 on): up to 1,000 devices for
+# non-commercial use, 100 on one server for commercial use. device_limit overrides it.
+THINGSBOARD_DEVICE_LIMIT = 1000
 WKT_POLYGON = re.compile(r"^\s*(MULTI)?POLYGON\s*\(", re.I)
 Polygons = list[list[list[tuple[float, float]]]]  # polygons -> rings -> (lon, lat)
 
@@ -103,6 +107,7 @@ class Team:
     feeds: dict[str, dict[str, str]] = field(default_factory=dict)  # vendor -> settings, from [feeds.<vendor>]
     alerts: list[AlertRule] = field(default_factory=list)
     notify: dict[str, str] = field(default_factory=dict)  # [notify]: webhook_url or webhook_url_env, map_url
+    thingsboard: dict[str, Any] = field(default_factory=dict)  # [thingsboard]; empty: no ThingsBoard sink
 
     def __post_init__(self) -> None:
         self._by_tag: dict[tuple[str, str], list[Deployment]] = {}
@@ -444,6 +449,45 @@ def _notify(table: Any) -> dict[str, str]:
     return notify
 
 
+def _thingsboard(table: Any) -> dict[str, Any]:
+    """[thingsboard]: where the ThingsBoard sink pushes (animalcentral.thingsboard). Credentials come from the
+    environment: an API key (ThingsBoard 4.3 on), or a tenant administrator's username and password."""
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        raise TeamError("thingsboard must be a [thingsboard] table")
+    for name in table:
+        if name not in THINGSBOARD_SETTINGS:
+            raise TeamError(f"[thingsboard]: unknown setting {name} (expected {', '.join(THINGSBOARD_SETTINGS)}; "
+                            "credentials go in environment variables named by the *_env settings)")
+    url = table.get("url")
+    if not isinstance(url, str) or not re.match(r"^https?://[^\s/]+", url.strip()):
+        raise TeamError("[thingsboard]: url must be the http(s) address of ThingsBoard, such as "
+                        "http://localhost:8080")
+    found: dict[str, Any] = {"url": url.strip().rstrip("/")}
+    for name in ("api_key_env", "username_env", "password_env"):
+        if name in table:
+            value = table[name]
+            if not isinstance(value, str) or not ENV_NAME.match(value):
+                raise TeamError(f"[thingsboard]: {name} must name an environment variable (capitals, digits and _), "
+                                "not hold the value itself")
+            found[name] = value
+    login = ("username_env" in found) + ("password_env" in found)
+    if "api_key_env" in found and login:
+        raise TeamError("[thingsboard]: give api_key_env, or username_env and password_env, not both")
+    if "api_key_env" not in found and login != 2:
+        raise TeamError("[thingsboard]: give api_key_env (an API key), or username_env and password_env (a tenant "
+                        "administrator)")
+    for name, least in (("prune_after_days", 0), ("device_limit", 1)):
+        if name in table:
+            value = table[name]
+            if isinstance(value, bool) or not isinstance(value, int) or value < least:
+                raise TeamError(f"[thingsboard]: {name} must be a whole number of {least} or more, got {value!r}")
+            found[name] = value
+    found.setdefault("device_limit", THINGSBOARD_DEVICE_LIMIT)
+    return found
+
+
 def load_team(path: str | Path) -> Team:
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -456,4 +500,5 @@ def load_team(path: str | Path) -> Team:
     deployments = [_deployment(t, n) for n, t in enumerate(tables, start=1)]
     _check_overlaps(deployments)
     return Team(study, deployments, _feeds(data.get("feeds")),
-                _alerts(data.get("alert"), deployments, Path(path).parent), _notify(data.get("notify")))
+                _alerts(data.get("alert"), deployments, Path(path).parent), _notify(data.get("notify")),
+                _thingsboard(data.get("thingsboard")))

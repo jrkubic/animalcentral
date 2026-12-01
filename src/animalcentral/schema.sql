@@ -72,6 +72,18 @@ create table if not exists ops.alert (
 );
 create index if not exists alert_open_idx on ops.alert (study_uid) where closed_at is null;
 
+-- Sinks (animalcentral.thingsboard): each fix as last posted to a sink, so a fix is posted again only when it changes
+-- (its QC flags, a re-import) and a fix that is gone is deleted there too. sink = thingsboard:<study id>.
+create table if not exists ops.sink_event (
+  sink text not null,
+  event_uid text not null,
+  deployment_uid text not null,
+  ts timestamptz not null,
+  digest text not null,                    -- md5 of what was posted (thingsboard.DIGEST)
+  posted_at timestamptz not null default now(),
+  primary key (sink, event_uid)
+);
+
 -- raw: source records exactly as received ------------------------------------
 create table if not exists raw.record (
   source text not null,
