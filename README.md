@@ -192,7 +192,7 @@ page links to the portal that issues it, then asks for a system administrator ac
 demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator (not the system
 administrator), create an API key for that user, and put it in `.env` as `TB_API_KEY`.
 
-- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, with the species as label. Server attributes hold
+- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, labelled `<animal>, <species>`. Server attributes hold
   the study, animal, species, tag, vendor, `deploy_on`, `deploy_off` and licence. A device of that name that
   animalcentral did not make is never taken over: the deployment is skipped and the run fails, naming it. (Your own
   device for a deployment you edited, say a corrected `deploy_on`, is reused and gets the history again.)
@@ -210,6 +210,24 @@ administrator), create an API key for that user, and put it in `.env` as `TB_API
   1,000 devices, or commercial use up to 100 on one server (BUSL 1.1; earlier versions are Apache 2.0). A push warns
   at 90% of `device_limit`. Ended deployments keep their devices unless `prune_after_days` is set; their fixes stay
   in the database either way. Devices of deployments you take out of the team file are listed, never deleted.
+
+**A ready-made dashboard.** `thingsboard/animalcentral-dashboard.json` shows every `animal-tag` device:
+- a map of each animal's track, one colour per animal, with a popup per fix (time, Argos class, QC flags, battery);
+- a table of the animals with their latest fix and battery voltage;
+- the alarms from your alert rules, with acknowledge and clear;
+- a chart of each collar's battery voltage.
+
+Import it under Dashboards, +, Import dashboard, or create or update it from the command line:
+
+```
+uv run --env-file .env python scripts/thingsboard_dashboard.py --upload    # regenerates the JSON from this ThingsBoard
+```
+
+It opens on the last 30 days; pick an earlier window in the dashboard's time bar to see older tracks (the demo's are
+from 2024). The script builds every widget from the defaults of the ThingsBoard it reads, so run it again after
+upgrading ThingsBoard.
+
+![The dashboard over the demo's 2024 season](docs/img/tb-dashboard.png)
 
 ## What is loaded (2026-11-12)
 

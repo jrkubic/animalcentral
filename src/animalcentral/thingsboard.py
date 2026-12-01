@@ -6,7 +6,8 @@ push() makes ThingsBoard match the database, so running it twice changes nothing
 by the next. Every write is idempotent for that reason, and the shared Http client may retry it:
 
 - Devices: one per deployment, named "<animal> (<tag>)" (plus the deployment date when the team deploys one tag on
-  one animal twice), of type animal-tag, with the study, species, vendor and deployment window as server attributes.
+  one animal twice), of type animal-tag, labelled "<animal>, <species>", with the study, species, vendor and
+  deployment window as server attributes.
   A device carries its study and deployment in additionalInfo. A device of the same name is taken over only when
   it is the team's own for a deployment the file no longer has (a corrected deploy_on); any other is never touched.
 - Telemetry: each fix is posted through the device HTTP API (POST /api/v1/<token>/telemetry, so the device profile's
@@ -109,6 +110,12 @@ def device_names(team: Team) -> dict[str, str]:
         counts[short(d)] = counts.get(short(d), 0) + 1
     return {deployment_uid(team.key(d)): short(d) if counts[short(d)] == 1
             else f"{d.animal} ({d.tag}, {d.deploy_on:%Y-%m-%d})" for d in team.deployments}
+
+
+def label(d: Deployment) -> str:
+    """The device label, which ThingsBoard shows in place of the name in widgets (an alarm's originator): the animal
+    and its species."""
+    return f"{d.animal}, {d.species}"
 
 
 def attributes(team: Team, d: Deployment) -> dict[str, Any]:
@@ -292,14 +299,14 @@ def _device(tb: Client, team: Team, d: Deployment, uid: str, name: str, found: d
     if found is None:
         info = {"description": f"{team.study['title']}: {d.animal}, {d.species}", MARK: mark}
         try:
-            return tb.save_device({"name": name, "type": DEVICE_TYPE, "label": d.species,
+            return tb.save_device({"name": name, "type": DEVICE_TYPE, "label": label(d),
                                    "additionalInfo": info}), "new"
         except ThingsBoardError:  # a retried create that had gone through: the device is there now
             if (again := tb.device_by_name(name)) is None or _ours(again) != mark:
                 raise
             found, fresh = again, "new"
-    if (found["name"], found.get("label"), found.get("type")) != (name, d.species, DEVICE_TYPE):
-        found = tb.save_device({**found, "name": name, "label": d.species, "type": DEVICE_TYPE})
+    if (found["name"], found.get("label"), found.get("type")) != (name, label(d), DEVICE_TYPE):
+        found = tb.save_device({**found, "name": name, "label": label(d), "type": DEVICE_TYPE})
     return found, fresh
 
 
