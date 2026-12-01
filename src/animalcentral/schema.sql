@@ -8,7 +8,7 @@ create schema if not exists tiles;
 create table if not exists ops.ingest_run (
   id bigserial primary key,
   source text not null,
-  step text not null,                      -- catalog | events | map | qc
+  step text not null,                      -- catalog | events | import | map | qc
   started_at timestamptz not null default now(),
   finished_at timestamptz,
   status text not null default 'running',  -- running | ok | failed
@@ -34,6 +34,54 @@ create table if not exists ops.accepted_license (
 create table if not exists ops.speed_limit (
   scientific_name text primary key,
   max_mps double precision not null
+);
+
+-- Alerts (animalcentral.alerts): a team's [[alert]] rules as last evaluated, and the episodes they found.
+create table if not exists ops.alert_rule (
+  study_uid text not null,                 -- team:<study id>
+  rule_id text not null,
+  kind text not null,                      -- silence | geofence | stationary
+  name text not null,
+  severity text not null,                  -- info | warning | critical
+  settings jsonb not null,                 -- the rule as the team file states it; a change re-evaluates it silently
+  area geometry(Geometry, 4326),           -- geofence: the area, for evaluation and for the map
+  area_name text,
+  updated_at timestamptz not null default now(),
+  primary key (study_uid, rule_id)
+);
+create table if not exists ops.alert (
+  id bigserial primary key,
+  study_uid text not null,
+  rule_id text not null,
+  kind text not null,
+  deployment_uid text not null,
+  opened_at timestamptz not null,
+  closed_at timestamptz,                   -- null while open
+  close_reason text,
+  event_uid text,                          -- the fix that opened it (silence: the last fix before the gap)
+  fix_ts timestamptz,
+  lon double precision,
+  lat double precision,
+  message text not null,
+  severity text not null,
+  details jsonb not null default '{}',
+  notified_open_at timestamptz,            -- null: the opening still has to be sent
+  notified_close_at timestamptz,           -- null on a closed alert: the closing still has to be sent
+  unique (study_uid, rule_id, deployment_uid, opened_at),
+  foreign key (study_uid, rule_id) references ops.alert_rule on delete cascade
+);
+create index if not exists alert_open_idx on ops.alert (study_uid) where closed_at is null;
+
+-- Sinks (animalcentral.thingsboard): each fix as last posted to a sink, so a fix is posted again only when it changes
+-- (its QC flags, a re-import) and a fix that is gone is deleted there too. sink = thingsboard:<study id>.
+create table if not exists ops.sink_event (
+  sink text not null,
+  event_uid text not null,
+  deployment_uid text not null,
+  ts timestamptz not null,
+  digest text not null,                    -- md5 of what was posted (thingsboard.DIGEST)
+  posted_at timestamptz not null default now(),
+  primary key (sink, event_uid)
 );
 
 -- raw: source records exactly as received ------------------------------------
@@ -63,7 +111,7 @@ create table if not exists canonical.study (
   title text not null,
   contact text,
   license text,
-  access text not null check (access in ('public_download', 'metadata_only')),
+  access text not null check (access in ('public_download', 'metadata_only', 'private')),
   taxa text[] not null default '{}',
   time_start timestamptz,
   time_end timestamptz,
@@ -73,6 +121,11 @@ create table if not exists canonical.study (
   redistributable boolean not null default true,  -- false: owner's custom terms; excluded from export by default
   updated_at timestamptz not null default now()
 );
+-- 'private' (a team's own tags, phase 2) came after the table existed in live databases, where `create table if not
+-- exists` leaves the old check in place: swap it by name.
+alter table canonical.study drop constraint if exists study_access_check;
+alter table canonical.study add constraint study_access_check
+  check (access in ('public_download', 'metadata_only', 'private'));
 create table if not exists canonical.individual (
   uid text primary key,
   study_uid text not null references canonical.study(uid) on delete cascade,
@@ -118,6 +171,8 @@ create index if not exists event_geom_idx on canonical.event using gist (geom);
 create index if not exists event_dep_ts_idx on canonical.event (deployment_uid, ts);
 create index if not exists event_species_ts_idx on canonical.event (lower(scientific_name), ts);
 create index if not exists event_study_idx on canonical.event (study_uid, deployment_uid, ts);
+-- Rows flagged as copies of another row: few, and found by their partner's uid prefix (qc.RELEASE_SQL).
+create index if not exists event_dup_of_idx on canonical.event (dup_of text_pattern_ops) where dup_of is not null;
 create index if not exists study_footprint_idx on canonical.study using gist (footprint);
 
 -- tiles: what Martin serves ---------------------------------------------------
@@ -193,7 +248,49 @@ from canonical.event e
 where e.sensor_type = 'acoustic' and not ('duplicate' = any(e.qc_flags))
 group by e.study_uid, e.scientific_name, e.geom;
 
+-- How many fixes fall in each grid cell, for the density (heatmap) layer that replaces tracks when zoomed out:
+-- at regional zoom 16M fixes paint the coast solid as lines. Cells are 8 screen pixels wide at the top zoom of
+-- their band (band 3: z0-3, ~78 km; band 5: z4-5, ~20 km; band 7: z6-7, ~4.9 km; band 9: z8-10, ~1.2 km) and
+-- keep source, species and year (UTC), so the page's filters still apply. Same fixes as the tracks and receivers:
+-- no QC-flagged fixes, no deployment records, no light-level geolocator fixes (only good to ~150 km). Unlike
+-- tiles.tracks, a deployment's lone fix still counts (it is a place an animal was, even if there is no line).
+-- t_end is the year's last second, inclusive like the tracks' t_end, so "From year" does not take the year before.
+drop materialized view if exists tiles.event_density;
+create materialized view tiles.event_density as
+select md5(concat_ws('|', c.band, c.source, coalesce(c.scientific_name, '<null>'), c.yr, ST_AsEWKB(c.geom)::text))
+         as uid,
+       c.band, c.source, c.scientific_name,
+       extract(epoch from make_date(c.yr, 1, 1))::bigint as t_start,
+       extract(epoch from make_date(c.yr + 1, 1, 1))::bigint - 1 as t_end,
+       c.n, c.geom
+from (
+  -- Band 9 is counted from the fixes; bands 7, 5 and 3 re-bin band 9's cells instead of 18M fixes again. A
+  -- coarse cell is then off by at most half a band-9 cell (~0.6 km), under a pixel at zoom 7.
+  with fine as (
+    select p.source, p.scientific_name, p.yr, count(*)::int as n,
+           ST_SnapToGrid(p.g, 8 * tiles.pixel(9))::geometry(Point, 3857) as geom
+    from (select e.source, e.scientific_name, extract(year from e.ts at time zone 'UTC')::int as yr, tiles.to_mercator(e.geom) as g
+          from canonical.event e
+          where e.sensor_type not in ('deployment', 'light-level')
+            and not (e.qc_flags && array['duplicate', 'speed', 'low_argos_class'])) p
+    group by 1, 2, 3, 5
+  )
+  select 9 as band, f.source, f.scientific_name, f.yr, f.n, f.geom from fine f
+  union all
+  select b.band, f.source, f.scientific_name, f.yr, sum(f.n)::int,
+         ST_SnapToGrid(f.geom, 8 * tiles.pixel(b.band))::geometry(Point, 3857)
+  from fine f cross join (values (3), (5), (7)) as b(band)
+  group by 1, 2, 3, 4, 6
+) c;
+
 -- unique indexes let Martin's views be refreshed concurrently (no read lock)
+create unique index if not exists event_density_uid_idx on tiles.event_density (uid);
+-- one spatial index per band: a low-zoom tile covers most of the coast, and a shared index would hand it every
+-- fine cell there only for the band filter to drop them (a seq scan of ~1M rows, ~100 ms, per tile)
+create index if not exists event_density_b3_idx on tiles.event_density using gist (geom) where band = 3;
+create index if not exists event_density_b5_idx on tiles.event_density using gist (geom) where band = 5;
+create index if not exists event_density_b7_idx on tiles.event_density using gist (geom) where band = 7;
+create index if not exists event_density_b9_idx on tiles.event_density using gist (geom) where band = 9;
 create unique index if not exists tracks_uid_idx on tiles.tracks (uid);
 create index if not exists tracks_geom_idx on tiles.tracks using gist (geom);
 create unique index if not exists receiver_detections_uid_idx on tiles.receiver_detections (uid);
@@ -230,6 +327,30 @@ returns bytea language sql stable parallel safe as $fn$
                         ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
     from tiles.tracks tr
     where tr.geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+  ) t where t.geom is not null
+$fn$;
+
+-- The page fades density out by zoom 10, so nothing is served above that. One branch per band, each naming its
+-- band as a literal, so the planner can use that band's partial index; the z guards leave one branch running.
+create or replace function tiles.event_density_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  select coalesce(ST_AsMVT(t, 'event_density', 4096, 'geom'), ''::bytea) from (
+    -- no uid: a unique string per cell would be most of the tile, and density is not clickable
+    select d.source, d.scientific_name, d.t_start, d.t_end, d.n,
+           ST_AsMVTGeom(d.geom, ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from (
+      select * from tiles.event_density where z <= 3 and band = 3
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 4 and 5 and band = 5
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 6 and 7 and band = 7
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+      union all
+      select * from tiles.event_density where z between 8 and 10 and band = 9
+        and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
+    ) d
   ) t where t.geom is not null
 $fn$;
 

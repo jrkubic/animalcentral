@@ -98,3 +98,32 @@ def test_throttle_waits_between_calls(httpx_mock):
     http.get(URL)
     http.get(URL)
     assert waits and waits[0] > 4.0
+
+
+def test_post_sends_body_and_headers(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", match_content=b"a=1&b=2", match_headers={"X-Thing": "v"},
+                            text="ok")
+    assert make().post(URL, content=b"a=1&b=2", headers={"X-Thing": "v"}).text == "ok"
+
+
+def test_post_retries_on_503(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", status_code=503)
+    httpx_mock.add_response(url=URL, method="POST", json={"ok": True})
+    waits = []
+    assert Http(sleep=waits.append).post(URL, json={"q": 1}).json() == {"ok": True}
+    assert waits == [1]
+
+
+def test_post_error_names_the_method_and_never_the_body(httpx_mock):
+    httpx_mock.add_response(url=URL, method="POST", status_code=401, text="denied")
+    with pytest.raises(HttpError) as err:
+        make().post(URL, data={"password": "hunter2"})
+    assert err.value.status == 401
+    assert str(err.value).startswith("POST ") and "hunter2" not in str(err.value)
+
+
+def test_redirect_is_refused_when_not_following(httpx_mock):
+    # Feeds send keys in headers; a redirect to another host would carry them along.
+    httpx_mock.add_response(url=URL, method="POST", status_code=302, headers={"Location": "https://elsewhere.test/"})
+    with pytest.raises(HttpError, match="redirect"):
+        make(follow_redirects=False).post(URL, content=b"x")

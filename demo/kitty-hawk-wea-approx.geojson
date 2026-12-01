@@ -1,0 +1,39 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Kitty Hawk wind energy area (approximate)",
+        "note": "APPROXIMATE outline, hand-drawn for the animalcentral demo. It is not the official BOEM lease boundary: do not use it for anything real."
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -75.34,
+              36.2
+            ],
+            [
+              -75.1,
+              36.17
+            ],
+            [
+              -75.07,
+              36.4
+            ],
+            [
+              -75.31,
+              36.43
+            ],
+            [
+              -75.34,
+              36.2
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

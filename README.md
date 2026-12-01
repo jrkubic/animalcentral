@@ -21,6 +21,187 @@ The database init scripts (PostGIS setup and the `animalcentral_test` database) 
 
 Put your Movebank login in `.env`. With the login blank, Movebank fails clearly and the other sources still run.
 
+## Import your own tags
+
+A team describes its project in one TOML file: the study, and one `[[deployment]]` per tag on an animal. Then it
+imports the files its vendors give it. `demo/` is a worked, synthetic example (see `demo/README.md`):
+
+```
+uv run animalcentral import demo/team.toml demo/      # files, folders or zips; prints rows / fixes / unresolved per file
+```
+
+```toml
+[study]
+id = "my-project"                    # becomes the study uid team:my-project
+title = "Carolina loggerheads"
+contact = "Field lead <lead@example.org>"
+license = "CC-BY-4.0"
+redistributable = true               # include it in the CSV export (the default)
+
+[[deployment]]
+tag = "235617"                       # WC Ptt (or DeployID), Lotek Device ID, Argos platform id, Kinéis deviceRef
+vendor = "wildlife_computers"        # wildlife_computers | lotek | argos | kineis
+animal = "LH-01"
+species = "Caretta caretta"
+deploy_on = 2024-06-01T14:00:00Z
+deploy_off = 2024-11-30T00:00:00Z    # optional
+```
+
+- **Formats:** Wildlife Computers portal `*-Locations.csv` (or the portal zip), the Lotek Web Service CSV, ArgosWS
+  `getCsv` and DIAG text, and a saved Kinéis `/retrieve-bulk` JSON response. The vendor is detected from the headers;
+  pass `--vendor` when it cannot be. Details and sources: `docs/vendor-formats.md`.
+- **Your tags are private:** their study has access "Your tags (private)", they draw in magenta under the "Your tags"
+  source, and they stay on the machine that imported them (there is no login; see the phase 2 design, §9).
+- **Fixes outside every deployment** are kept and listed as mapping errors (`animalcentral report`). Add or widen a
+  deployment and run the import again, with or without the files: stored fixes are matched against the edited team
+  file. Importing the same file twice changes nothing.
+- The import maps the team's data and runs QC on the team's fixes only (`animalcentral qc --source team`), so it
+  does not rescan the public data. Cross-source duplicates are found by the full `animalcentral qc`.
+
+## Live feeds
+
+`watch` pulls a team's tags from the vendors' own APIs on a schedule, so new fixes reach the map without
+downloading files. Name the environment variables that hold each vendor's credentials in the team file (never the
+credentials themselves):
+
+```toml
+[feeds.wildlife_computers]           # Data Portal API keys
+access_key_env = "WC_ACCESS_KEY"
+secret_key_env = "WC_SECRET_KEY"
+
+[feeds.lotek]                        # Lotek Web Service login
+username_env = "LOTEK_USER"
+password_env = "LOTEK_PASSWORD"
+
+[feeds.argos]                        # ArgosWS login; program is optional (else one call per platform)
+username_env = "ARGOS_USER"
+password_env = "ARGOS_PASSWORD"
+program = 1234
+
+[feeds.kineis]                       # Kinéis (CLS) telemetry API login
+username_env = "KINEIS_USER"
+password_env = "KINEIS_PASSWORD"
+```
+
+```
+uv run --env-file .env animalcentral watch teams/my-project.toml            # every 15 min; Ctrl-C stops after the cycle
+uv run --env-file .env animalcentral watch teams/my-project.toml --once     # one cycle; exit status 1 if a feed failed
+uv run animalcentral watch demo/team.toml --replay demo/ --once            # the demo files as if pulled: no accounts
+```
+
+- **Each cycle** pulls every feed since its cursor and imports what came the same way as `import` (same keys, so a
+  fix pulled twice, or imported from a file and pulled, is stored once), then maps the team's data, runs its QC and
+  evaluates its alert rules, sending what changed (see Alerts), then pushes to ThingsBoard when the team file has a
+  `[thingsboard]` table. The map tiles are refreshed only after new fixes arrive, at most every `--tiles-every`
+  (default 60m).
+- **A failing feed** (a refused login, a vendor outage) is reported and skipped; the others still run, and its
+  cursor stays put, so the next cycle asks again. Within a feed, one failing device, platform or deployment does not
+  stop the rest: they are imported and the run lists what failed. Every feed is a run in `animalcentral report`
+  (`feed:<vendor>`); warnings (an Argos pull cut to 20 days, a fix dated in the future) are logged at WARNING.
+- **A database restart** is reported in one line and the cycle counts as failed; the next cycle connects again.
+- **Secrets** are read from the environment only, and are masked in every error message and run record.
+- **Unverified:** no client has been run against a live vendor account yet. Each follows the vendor's documentation
+  and open-source clients (`docs/vendor-formats.md`, "What our client sends"). ArgosWS keeps only 20 days of data;
+  older Argos data needs a file import.
+
+## Alerts
+
+`[[alert]]` rules in the team file watch your tags. `demo/team.toml` has one of each (see `demo/README.md`):
+
+```toml
+[[alert]]
+id = "wind-area"                     # optional; names the rule's alerts (default: kind and place, e.g. geofence-1)
+kind = "geofence"                    # opens at the first fix inside the area, closes at the first fix outside
+area = "areas/wind-area.geojson"     # a GeoJSON file next to the team file, or WKT: "POLYGON((lon lat, ...))"
+area_name = "Kitty Hawk WEA"
+on = "enter"                         # or "exit": the mirror image
+species = ["Caretta caretta"]        # optional: only these species, or animals = ["LH-01"]; default: every tag
+severity = "warning"                 # info | warning (default) | critical
+
+[[alert]]
+kind = "silence"                     # no fix for more than `hours`; closes at the next fix
+hours = 48
+
+[[alert]]
+kind = "stationary"                  # 3+ fixes over at least `hours`, all within radius_m of the first one
+radius_m = 200
+hours = 72
+severity = "critical"
+
+[notify]
+webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
+map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
+```
+
+```
+uv run animalcentral alerts teams/my-project.toml             # print what opened or closed, and what is open
+uv run animalcentral alerts teams/my-project.toml --rebuild   # drop the team's alerts and recompute them
+uv run animalcentral alerts teams/my-project.toml --notify    # the same, and send what changed
+```
+
+- **Episodes.** An alert opens and may close. Each is computed from the deployment's own fixes inside its window,
+  so recomputing gives the same alerts, and alerts whose data or rule changed are replaced. Geofence and stationary
+  rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
+  transmits. A tag that never reported is silent from its `deploy_on`. A fix on the edge of an area is inside. An
+  alert still open when its deployment ends is closed then.
+- **Notifications** go out only from live runs: every `watch` cycle (an `alerts` step after QC) and
+  `alerts --notify`. Other runs record what they find as dealt with, and a rule's first evaluation (a new rule, or
+  one whose settings changed) is silent, so a team's history never fires. A plain `alerts` while `watch` runs
+  therefore takes the changes it finds away from `watch`.
+- **The webhook** gets one JSON POST per opening or closing: `transition`, `kind`, `rule`, `severity`, `animal`,
+  `species`, `tag`, `vendor`, `opened_at`, `closed_at`, `position` (the fix that opened it), `message` and `url`
+  (`<map_url>#alert=<id>`, which opens the alert on the map). `id` is unique per transition, so a receiver can drop
+  a repeat. A failed POST leaves the transition and those after it for the next cycle, sent in order. The cycle's
+  `alerts` step fails (exit status 1 with `--once`). Errors name the webhook's host only.
+- **The map** draws open alerts as rings (red critical, amber warning) and the 20 most recently closed ones faintly,
+  outlines geofence areas with dashes, and lists alerts in the panel. Click one to fly to it.
+
+## ThingsBoard
+
+`push thingsboard` hands a team's tags to [ThingsBoard](https://thingsboard.io) CE, an open IoT platform with
+dashboards, rule chains and alarm notifications (email, SMS, Slack). Each deployment becomes a device, its fixes
+become telemetry and its open alerts become alarms. `watch` pushes every cycle, after the alerts.
+
+```toml
+[thingsboard]
+url = "http://localhost:8080"
+api_key_env = "TB_API_KEY"           # a tenant administrator's API key (ThingsBoard 4.3 on), or instead:
+# username_env = "TB_USER"           #   a tenant administrator's login
+# password_env = "TB_PASSWORD"
+# prune_after_days = 90              # delete devices of deployments that ended this long ago (default: never)
+# device_limit = 1000                # warn at 90% of this (default 1000: CE's free non-commercial limit)
+```
+
+```
+docker compose --profile thingsboard run --rm -e INSTALL_TB=true -e LOAD_DEMO=true thingsboard   # once: about 2 min
+docker compose --profile thingsboard up -d thingsboard                                          # http://localhost:8080
+uv run --env-file .env animalcentral push thingsboard teams/my-project.toml
+```
+
+The first time you open `http://localhost:8080`, ThingsBoard asks for its free licence key (CE 4.4 on). The setup
+page links to the portal that issues it, then asks for a system administrator account. `LOAD_DEMO=true` adds the
+demo tenant administrator, `tenant@thingsboard.org` / `tenant`. Sign in as a tenant administrator (not the system
+administrator), create an API key for that user, and put it in `.env` as `TB_API_KEY`.
+
+- **Devices** are named `<animal> (<tag>)`, of type `animal-tag`, with the species as label. Server attributes hold
+  the study, animal, species, tag, vendor, `deploy_on`, `deploy_off` and licence. A device of that name that
+  animalcentral did not make is never taken over: the deployment is skipped and the run fails, naming it. (Your own
+  device for a deployment you edited, say a corrected `deploy_on`, is reused and gets the history again.)
+- **Telemetry** is each fix at its own time: `latitude`, `longitude`, `sensor_type`, `loc_quality` (Argos class),
+  `loc_error_m` and `qc_flags` (comma-separated; empty for a clean fix). Fixes go through the device API, so the
+  device profile's rule chain sees them as it would a tag's own upload. A fix is posted once, and again only when it
+  changes (new QC flags). A fix that is gone is deleted from ThingsBoard. A device made anew gets the deployment's
+  whole history.
+- **Alarms** mirror the open alerts: one per open alert, of type = the rule's name (plus its id when two rules
+  share a name), with severity CRITICAL, WARNING or INDETERMINATE (info). An alarm is updated in place when its
+  alert changes (`alerts --rebuild` does not raise it again) and cleared when the alert closes. Alarms that
+  ThingsBoard's own rules raise are left alone. An alert that opens and closes between two pushes reaches the
+  webhook and the log, but not ThingsBoard; an alarm you clear in ThingsBoard while its alert is open comes back.
+- **The licence counts every device** ThingsBoard holds, active or not. CE 4.4 is free for non-commercial use up to
+  1,000 devices, or commercial use up to 100 on one server (BUSL 1.1; earlier versions are Apache 2.0). A push warns
+  at 90% of `device_limit`. Ended deployments keep their devices unless `prune_after_days` is set; their fixes stay
+  in the database either way. Devices of deployments you take out of the team file are listed, never deleted.
+
 ## What is loaded (2026-11-12)
 
 The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studies it skipped were fetched month by month on 2026-11-12, which took about 50 minutes plus 40 minutes of mapping and QC. Both runs had 0 mapping errors. Details and evidence are in `docs/spike-notes.md`.
@@ -41,7 +222,7 @@ The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studie
 - **The speed filter is naive.** It uses one threshold per species, and it also flags the good fix that follows a bad one.
 - **Some Movebank fixes stay unnamed.** That is 1.01M fixes, and the species filter can't match them. 593k come from studies that list several species (mostly Delmarva Wintering Waterfowl, 494k, and Egrets & Herons, 94k).
 - **Light-level geolocator fixes are not drawn as tracks.** They are only accurate to about 150 km, but they are in the export.
-- **Tracks overdraw at regional zoom.** With 16.7M fixes the coast from Florida to Nova Scotia is solid at zoom 4–7; filter by species, study or years to read it. Tiles stay light (simplified to one pixel per zoom band; the opening z4 tiles are ~0.8 MB, 0.5 MB gzipped) and the map settles within a second after a move. A density layer at low zoom would be the next step.
+- **Zoomed out, the map shows density rather than tracks.** 16.7M fixes drawn as lines paint the coast solid, so below zoom 9 a heatmap of fix counts (1.2–78 km cells, filtered like the tracks) stands in and tracks fade in from zoom 9 to 10.5. Untick "Show density when zoomed out" to see tracks at every zoom. Dense hubs (a colony, a ground station) still overdraw at zoom 10+.
 - **Species names are matched exactly; there is no taxonomy yet.** Genus or family names from owners (`Falco`, `Setophaga`, `Didelphidae`) are separate entries and don't match their species. Map matching is case-sensitive; the export is not.
 - **About 421k of the unnamed fixes come from 5 studies that declare no taxa**, even where the title names the animal (e.g. "Surf Scoter (Diving Bird Study)").
 - **The CSV export stops at 500k rows by default** (`limit`, up to 2M) and then ends with a `# TRUNCATED: ...` line. Narrow the view, or read it with `comment="#"` in pandas. "Download CSV for this view" includes QC-flagged fixes the map hides.

@@ -1,0 +1,3 @@
+# Byte-exact: vendor files keep their own line endings (WC portal files use CRLF), and the demo test compares bytes.
+tests/fixtures/vendors/** -text
+demo/** -text

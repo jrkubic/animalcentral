@@ -12,7 +12,8 @@ TEST_URL = os.environ.get(
 
 TABLES = (
     "raw.record, raw.mapping_error, canonical.event, canonical.deployment, canonical.tag, "
-    "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit"
+    "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit, "
+    "ops.alert, ops.alert_rule, ops.sink_event"
 )
 
 
@@ -38,6 +39,7 @@ def db(_schema_conn):
     conn.execute(f"truncate {TABLES} cascade")
     conn.execute("refresh materialized view tiles.tracks")
     conn.execute("refresh materialized view tiles.receiver_detections")
+    conn.execute("refresh materialized view tiles.event_density")
     conn.commit()
     yield conn
     conn.rollback()

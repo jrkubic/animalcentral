@@ -8,6 +8,7 @@ body { display: grid; grid-template-columns: 300px 1fr; }
 .sub, .legend { margin: 0; color: var(--muted); font-size: 12px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 fieldset label { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
+label.check { flex-direction: row; align-items: center; gap: 6px; color: var(--ink); font-size: 13px; }
 fieldset { border: 1px solid var(--rule); border-radius: 4px; display: flex; flex-direction: column; gap: 6px; }
 select, input[type=number] { font: inherit; padding: 4px 6px; color: var(--ink); }
 .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -15,6 +16,7 @@ select, input[type=number] { font: inherit; padding: 4px 6px; color: var(--ink);
           border-radius: 4px; text-decoration: none; }
 .sw { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .sw.movebank { background: #c2410c; } .sw.atn { background: #0369a1; } .sw.obis_otn { background: #15803d; }
+.sw.team { background: #be185d; }
 #map { height: 100%; }
 .popup h3 { margin: 0 0 4px; font-size: 14px; }
 .popup dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; font-size: 12px; }
@@ -25,3 +27,15 @@ select, input[type=number] { font: inherit; padding: 4px 6px; color: var(--ink);
 .popup .note { margin: 0 0 4px; font-size: 12px; color: var(--accent); }
 .popup .others { font-size: 12px; }
 .button.disabled { background: var(--rule); color: var(--muted); cursor: default; pointer-events: none; }
+#alerts h2 { margin: 0 0 6px; font-size: 14px; }
+#alerts ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+#alerts li a { display: block; padding: 4px 6px; border-left: 4px solid #2563eb; background: #fff; color: var(--ink);
+               border-radius: 2px; text-decoration: none; font-size: 12px; }
+#alerts li a.sev-critical { border-left-color: #dc2626; }
+#alerts li a.sev-warning { border-left-color: #d97706; }
+#alerts li a .when { display: block; color: var(--muted); }
+#alerts details { margin-top: 6px; }
+#alerts details li a { opacity: 0.7; }
+#alerts summary { cursor: pointer; font-size: 12px; color: var(--muted); }
+.area-label { pointer-events: none; padding: 1px 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.8);
+              color: #7c2d12; font-size: 11px; font-weight: 600; white-space: nowrap; }

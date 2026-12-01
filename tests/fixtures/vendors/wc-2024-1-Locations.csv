@@ -1,0 +1,6 @@
+DeployID,Ptt,Instr,Date,Type,Quality,Latitude,Longitude,Error Radius,Error Semi-Major Axis,Error Semi-Minor Axis,Error Ellipse Orientation,Offset,Offset Orientation,GPE MSD,GPE U,Count,Comment
+LH2024_B,222222,SPOT,08:12:44.254000 14-Aug-2024,FastGPS,6,36.1012,-75.3301,,,,,,,,,,
+LH2024_B,222222,SPOT,09:30:01.82 14-Aug-2024,FastGPS,,36.1025,-75.3290,,,,,,,,,,
+LH2024_B,222222,SPOT,10:05:19 14-Aug-2024,Argos,A,36.1100,-75.3400,,,,,,,,,,
+LH2024_B,222222,SPOT,11:47:03 14-Aug-2024,Argos,b,36.1500,-75.3000,2210,8120,602,77,,,,,,
+LH2024_C,,SPOT,12:00:00 14-Aug-2024,Argos,3,36.2000,-75.2000,140,390,51,12,,,,,,

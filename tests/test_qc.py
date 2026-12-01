@@ -232,3 +232,101 @@ def test_light_level_geolocator_fixes_are_not_drawn_as_tracks(db):
     run_qc(db)
     assert db.execute("select count(*) as n from tiles.tracks").fetchone()["n"] == 0
     assert db.execute("select count(*) as n from canonical.event").fetchone()["n"] == 2
+
+
+def _team_and_atn(db):
+    """A team track and an ATN track, each with a low-class fix and a too-fast fix, plus a cross-source pair."""
+    a, dep_a = track("s1", "atn")
+    t, dep_t = track("team:s", "team")
+    d, dep_d = track("team:s", "team", animal="a2")  # its own deployment, so it only meets the ATN fix
+    a.event += [event("atn:b", dep_a, -75.0, 35.0, study_uid="s1", source="atn", lc="B"),
+                event("atn:1", dep_a, -75.0, 35.0, minutes=60, study_uid="s1", source="atn"),
+                event("atn:fast", dep_a, -74.9, 35.0, minutes=61, study_uid="s1", source="atn")]
+    t.event += [event("team:b", dep_t, -76.0, 34.0, study_uid="team:s", source="team", lc="Z"),
+                event("team:1", dep_t, -76.0, 34.0, minutes=60, study_uid="team:s", source="team"),
+                event("team:fast", dep_t, -75.9, 34.0, minutes=61, study_uid="team:s", source="team")]
+    d.event.append(event("team:dup", dep_d, -75.0, 35.0001, minutes=60, study_uid="team:s", source="team"))
+    seed(db, a, t, d, studies=(("s1", "atn"), ("team:s", "team")))
+
+
+def test_scoped_qc_flags_only_its_source(db):
+    _team_and_atn(db)
+    counts = run_qc(db, source="team")
+    f = flags(db)
+    assert f["team:b"][0] == ["low_argos_class"] and f["team:fast"][0] == ["speed"] and f["team:1"][0] == []
+    assert all(f[uid] == ([], None) for uid in ("atn:b", "atn:1", "atn:fast"))  # other sources are not touched
+    assert f["team:dup"] == ([], None)  # the cross-source duplicate rule does not run scoped
+    assert counts == {"low_argos_class": 1, "speed": 1, "duplicate": 0}  # counts are for the source only
+
+
+def test_scoped_qc_keeps_other_sources_flags_and_the_last_duplicate_verdict(db):
+    _team_and_atn(db)
+    run_qc(db)  # a full run: flags both sources and finds the duplicate (the ATN copy: the team's own wins)
+    before = flags(db)
+    assert before["atn:1"] == (["duplicate"], "team:dup") and before["atn:fast"][0] == ["speed"]
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-76 34.0001)' where uid = 'team:fast'")
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-74.99 35)' where uid = 'atn:fast'")
+    db.commit()
+    run_qc(db, source="team")
+    after = flags(db)
+    assert after["team:fast"] == ([], None)  # recomputed for the team source
+    assert {k: v for k, v in after.items() if k.startswith("atn:")} == {k: v for k, v in before.items()
+                                                                        if k.startswith("atn:")}
+    run_qc(db, source="atn")
+    after = flags(db)
+    assert after["atn:fast"] == ([], None)  # recomputed for ATN
+    assert after["atn:1"] == (["duplicate"], "team:dup")  # kept from the full run
+
+
+def test_scoped_qc_refreshes_tiles_unless_asked_not_to(db):
+    _team_and_atn(db)
+    density = "select count(*) as n from tiles.event_density where source = 'team'"
+    run_qc(db, source="team", refresh_tiles=False)
+    assert db.execute(density).fetchone()["n"] == 0
+    run_qc(db, source="team")
+    assert db.execute(density).fetchone()["n"] > 0
+
+
+def test_the_team_copy_of_a_duplicate_is_kept(db):
+    # A team that also archives its tags on Movebank: the public copy is flagged and points at the team's row, even
+    # though 'movebank:' sorts before 'team:'. Between public sources the larger uid is still the one flagged.
+    m, dep_m = track("s2", "movebank")
+    t, dep_t = track("team:s", "team")
+    m.event.append(event("movebank:e1", dep_m, -75.0, 35.0, study_uid="s2", source="movebank"))
+    t.event.append(event("team:e1", dep_t, -75.0003, 35.0, study_uid="team:s", source="team"))
+    a, dep_a = track("s1", "atn")
+    a.event.append(event("atn:e1", dep_a, -75.0001, 35.0, study_uid="s1", source="atn"))
+    seed(db, m, t, a, studies=(("s2", "movebank"), ("team:s", "team"), ("s1", "atn")))
+    run_qc(db)
+    f = flags(db)
+    assert f["team:e1"] == ([], None)
+    assert f["movebank:e1"] == (["duplicate"], "team:e1") and f["atn:e1"] == (["duplicate"], "team:e1")
+
+
+def test_scoped_qc_releases_public_copies_of_team_fixes_that_are_gone(db):
+    _team_and_atn(db)
+    db.execute("update canonical.event set loc_quality = 'B' where uid = 'atn:1'")  # a flag of its own to keep
+    db.commit()
+    run_qc(db)
+    assert flags(db)["atn:1"] == (["low_argos_class", "duplicate"], "team:dup")
+    run_qc(db, source="team")
+    assert flags(db)["atn:1"] == (["low_argos_class", "duplicate"], "team:dup")  # still a pair: kept
+    db.execute("delete from canonical.event where uid = 'team:dup'")  # its deployment left the team file
+    db.commit()
+    run_qc(db, source="team")
+    assert flags(db)["atn:1"] == (["low_argos_class"], None)
+
+
+def test_scoped_qc_releases_public_copies_of_team_fixes_that_moved(db):
+    _team_and_atn(db)
+    run_qc(db)
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-74 35)' where uid = 'team:dup'")
+    db.commit()
+    run_qc(db, source="team")
+    f = flags(db)
+    assert f["atn:1"] == ([], None) and f["atn:fast"][0] == ["speed"]
+
+
+def test_duplicate_pointers_are_indexed(db):
+    (row,) = db.execute("select indexdef from pg_indexes where indexname = 'event_dup_of_idx'").fetchall()
+    assert "dup_of" in row["indexdef"] and "WHERE (dup_of IS NOT NULL)" in row["indexdef"]

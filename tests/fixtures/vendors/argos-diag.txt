@@ -1,0 +1,24 @@
+Prog 12345
+ 01701  Date : 04.12.99 15:52:23  LC : Z  IQ : 00
+      Lat1 : ???????  Lon1 : ????????  Lat2 : ???????  Lon2 : ????????
+      Nb mes : 001  Nb mes>-120dB : 000  Best level : -134 dB
+      Pass duration : ?  s   NOPC : ?
+      Calcul freq : 401 650000.0 Hz   Altitude :    0 m
+            8340           01          739
+ 01701  Date : 15.12.99 20:17:40  LC : 1  IQ : 50
+      Lat1 : 35.096N  Lon1 :  75.753W  Lat2 : 39.869N  Lon2 :  67.647W
+      Nb mes : 006  Nb mes>-120dB : 000  Best level : -128 dB
+      Pass duration : 448s   NOPC : 1
+      Calcul freq : 401 649653.7 Hz   Altitude :    0 m
+ 01701  Date : 03.02.09 17:47:56  LC : 3  IQ : 66
+      Lat1 : 33.385S  Lon1 : 284.250E  Lat2 : 35.397N  Lon2 : 121.727W
+      Nb mes : 009  Nb mes>-120dB : 000  Best level : -126 dB
+      Pass duration : 811s  NOPC :  3
+      Calcul freq : 401 637664.9 Hz   Altitude :  352 m
+              00           7B           5D           E0
+Prog 54321
+ 01702  Date : 05.02.09 01:02:03  LC : A  LI : -7
+      Lat1 : 34.100N  Lon1 :  75.500W  Lat2 : 34.900N  Lon2 :  70.000W
+      Nb mes : 003  Nb mes>-120dB : 000  Best level : -131 dB
+      Pass duration : 120s  Dist track :  12
+      Calcul freq : 401 650010.2 Hz   Altitude :    0 m

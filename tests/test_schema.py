@@ -39,6 +39,7 @@ def test_tile_views_refresh_concurrently(db):
     _acoustic(db, "s1A", "a2", "b")
     db.execute("refresh materialized view concurrently tiles.tracks")
     db.execute("refresh materialized view concurrently tiles.receiver_detections")
+    db.execute("refresh materialized view concurrently tiles.event_density")
     uids = {r["uid"] for r in db.execute("select uid from tiles.receiver_detections")}
     assert len(uids) == 2
 

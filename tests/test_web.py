@@ -1,4 +1,5 @@
 import re
+from datetime import datetime, timezone
 import shutil
 import subprocess
 from pathlib import Path
@@ -10,7 +11,7 @@ from animalcentral.api import WEB_DIR, app
 from animalcentral.canonical import write
 from animalcentral.mappers.common import Mapped
 from animalcentral.qc import run_qc
-from tests.factories import event, study, track
+from tests.factories import T0, event, study, track
 
 ROOT = Path(__file__).resolve().parents[1]
 MARTIN_YAML = (ROOT / "martin" / "martin.yaml").read_text()
@@ -28,7 +29,12 @@ TILE_PROPS = {
     "tracks": {"uid", "study_uid", "source", "scientific_name", "sensor_type", "t_start", "t_end", "n_points"},
     "receiver_detections": {"uid", "study_uid", "source", "scientific_name", "n_detections", "n_individuals",
                             "t_start", "t_end"},
+    "event_density": {"source", "scientific_name", "t_start", "t_end", "n"},
 }
+# What the page reads from the alert features it builds from /api/alerts (alertFeatures), and from /api/alert-areas
+# (tests/test_alerts_api.py checks the API gives exactly these).
+ALERT_PROPS = {"id", "severity", "closed"}
+AREA_PROPS = {"study_uid", "rule_id", "name", "area_name", "on", "severity", "label"}
 
 
 def test_page_and_static_files_are_served():
@@ -61,9 +67,10 @@ def test_script_parses():
     subprocess.run(["node", "--check", str(WEB_DIR / "app.js")], check=True)
 
 
-def test_martin_declares_the_three_sources():
+def test_martin_declares_the_four_sources():
     assert martin_functions() == {"study_footprints": "study_footprints_mvt", "tracks": "tracks_mvt",
-                                  "receiver_detections": "receiver_detections_mvt"}
+                                  "receiver_detections": "receiver_detections_mvt",
+                                  "event_density": "event_density_mvt"}
     assert "tables:" not in MARTIN_YAML  # Martin's table queries return empty tiles at the antimeridian
 
 
@@ -80,7 +87,38 @@ def test_martin_tile_cache_is_off():
 def test_page_reads_the_properties_the_tiles_carry():
     js = (WEB_DIR / "app.js").read_text()
     used = set(re.findall(r'\["get", "(\w+)"\]', js)) | set(re.findall(r"properties\.(\w+)", js))
-    assert used <= set().union(*TILE_PROPS.values()), used - set().union(*TILE_PROPS.values())
+    known = set().union(*TILE_PROPS.values(), ALERT_PROPS, AREA_PROPS)
+    assert used <= known, used - known
+
+
+def function_body(js: str, name: str) -> str:
+    start = js.index(f"function {name}(")
+    return js[start:js.index("\n}\n", start)]
+
+
+def test_alert_features_carry_what_the_rings_read():
+    body = function_body((WEB_DIR / "app.js").read_text(), "alertFeatures")
+    props = re.search(r"properties: \{(.*?)\}", body).group(1)
+    assert set(re.findall(r"(\w+):", props)) == ALERT_PROPS
+
+
+def test_alert_html_escapes_every_value():
+    js = (WEB_DIR / "app.js").read_text()
+    for name in ("alertItem", "alertHtml"):
+        returned = function_body(js, name).split("return ", 1)[1]
+        values = re.findall(r"\$\{(.*?)\}", returned)
+        assert values and all(v.startswith("esc(") for v in values), (name, values)
+    assert "esc(f.properties.area_name || f.properties.name)" in js  # area labels
+
+
+def test_page_has_the_alert_panel_and_layers():
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    js = (WEB_DIR / "app.js").read_text()
+    assert '<section id="alerts" hidden>' in html and "<h2>Alerts</h2>" in html and "<details>" in html
+    assert '"/api/alerts?status=all"' in js and '"/api/alert-areas"' in js
+    assert 'id: "alert-rings", type: "circle"' in js and '"line-dasharray": [4, 3]' in js
+    assert re.search(r'critical: "#dc2626", warning: "#d97706"', js)  # red ring for critical, amber for warning
+    assert "#alert=" in js and 'addEventListener("hashchange", focusHash)' in js  # notification links open the alert
 
 
 def mvt_has(tile: bytes, layer: str, keys: set[str]) -> bool:
@@ -186,3 +224,63 @@ def test_date_filter_properties_are_whole_numbers(db):
             "join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace "
             "where n.nspname = 'tiles' and c.relname = %s and a.attname in ('t_start', 't_end')", (view,))}
         assert types == {"t_start": "bigint", "t_end": "bigint"}, view
+
+
+@pytest.mark.db
+def test_density_counts_the_fixes_the_map_draws(db):
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    m.event += [event(f"e{i}", dep, -75.0 + i * 0.001, 35.0, minutes=10 * i) for i in range(5)]
+    m.event += [event("rx", dep, -75.5, 35.5, sensor="acoustic", lc="receiver")]  # detections count too
+    m.event += [event("dep", dep, -75.0, 35.0, sensor="deployment", lc="user"),  # left out, as on the map
+                event("geo", dep, -75.0, 35.0, sensor="light-level", lc=None),
+                event("bad", dep, -75.0, 35.0, minutes=5, lc="Z")]  # QC flags it low_argos_class
+    write(db, m)
+    db.commit()
+    run_qc(db)
+    rows = db.execute("select band, sum(n) as n from tiles.event_density group by band order by band").fetchall()
+    assert rows == [{"band": 3, "n": 6}, {"band": 5, "n": 6}, {"band": 7, "n": 6}, {"band": 9, "n": 6}]
+
+
+@pytest.mark.db
+def test_density_years_are_utc_and_inclusive(db):
+    # One fix 30 minutes before 2021 UTC and one 30 minutes after. In New York both are 2020 local time; the
+    # page filters by UTC years, so the view must bin by UTC whatever the refreshing session's time zone.
+    write(db, Mapped(study=[study("s1", "atn")]))
+    m, dep = track()
+    eve = (datetime(2020, 12, 31, 23, 30, tzinfo=timezone.utc) - T0).total_seconds() / 60
+    m.event += [event("eve", dep, -75.0, 35.0, minutes=eve), event("day", dep, -75.01, 35.0, minutes=eve + 60)]
+    write(db, m)
+    db.commit()
+    db.execute("set time zone 'America/New_York'")
+    try:
+        run_qc(db)
+    finally:
+        db.execute("set time zone 'UTC'")
+    years = db.execute("select t_start, t_end, sum(n) as n from tiles.event_density where band = 9 "
+                       "group by 1, 2 order by 1").fetchall()
+    y2020, y2021 = 1577836800, 1609459200  # 2020-01-01 and 2021-01-01 UTC
+    # t_end is the year's last second, like a track's last fix: "From 2021" (t_end >= y2021) drops 2020
+    assert [(r["t_start"], r["t_end"], r["n"]) for r in years] == [(y2020, y2021 - 1, 1), (y2021, 1640995199, 1)]
+
+
+def density_tile(db, z, x, y, band):
+    """A density tile built straight from one band of tiles.event_density."""
+    return bytes(db.execute(
+        "select coalesce(ST_AsMVT(t, 'event_density', 4096, 'geom'), '') as t from (select source, scientific_name, "
+        "t_start, t_end, n, ST_AsMVTGeom(geom, ST_TileEnvelope(%s, %s, %s), 4096, 64, true) as geom "
+        "from tiles.event_density where band = %s) t where t.geom is not null", (z, x, y, band)).fetchone()["t"])
+
+
+@pytest.mark.db
+def test_density_tiles_use_the_band_for_their_zoom(tile_data, db):
+    # every zoom either side of each band edge serves exactly that band's cells
+    for z, x, y, band in [(3, 2, 3, 3), (4, 4, 6, 5), (5, 9, 12, 5), (6, 18, 25, 7), (7, 37, 50, 7),
+                          (8, 74, 101, 9), (10, 298, 405, 9)]:
+        expected = density_tile(db, z, x, y, band)
+        assert mvt_has(expected, "event_density", {"n"}) and tile_data("event_density", z, x, y) == expected, z
+    # the bands really differ: the fixture's 60 fixes along 1.2 degrees share fewer cells at band 3 than band 9
+    n = {r["band"]: r["n"] for r in db.execute("select band, count(*) as n from tiles.event_density group by band")}
+    assert n[3] < n[5] < n[7] < n[9]
+    assert tile_data("event_density", 11, 597, 811) == b""  # the page has faded density out by then
+    assert tile_data("tracks", 11, 597, 811) != b""  # (that tile does hold the fixture)

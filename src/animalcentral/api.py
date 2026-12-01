@@ -210,6 +210,89 @@ def export(
                              headers={"Content-Disposition": 'attachment; filename="animalcentral-export.csv"'})
 
 
+# What a track popup shows about one deployment: the animal, the tag and its vendor, the deployment window, and the
+# fixes loaded. Times are UTC ISO strings whatever the session's time zone.
+DEPLOYMENT_SQL = """
+select d.uid, i.study_uid, t.source, i.source_individual_id as animal, i.scientific_name as species,
+       t.source_tag_id as tag, t.manufacturer as vendor, t.sensor_type,
+       {on} as deploy_on, {off} as deploy_off, f.n_events, {first} as first_fix, {last} as last_fix
+from canonical.deployment d
+join canonical.individual i on i.uid = d.individual_uid
+join canonical.tag t on t.uid = d.tag_uid
+left join lateral (select count(*) as n_events, min(ts) as t0, max(ts) as t1
+                   from canonical.event e where e.deployment_uid = d.uid) f on true
+where d.uid = %(uid)s
+"""
+
+
+def _utc_iso(column: str) -> str:
+    return f"""to_char({column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')"""
+
+
+@app.get("/api/deployments/{uid:path}")
+def deployment(uid: str, conn=Depends(get_conn)):
+    sql = DEPLOYMENT_SQL.format(on=_utc_iso("d.deploy_on"), off=_utc_iso("d.deploy_off"), first=_utc_iso("f.t0"),
+                                last=_utc_iso("f.t1"))
+    row = conn.execute(sql, {"uid": uid}).fetchone()
+    if row is None:
+        raise HTTPException(404, f"No deployment with uid {uid}")
+    return row
+
+
+# Alerts with what the page shows about them: the animal and its tag, where and when the triggering fix was.
+ALERTS_SQL = """
+select a.id, a.study_uid, a.rule_id, r.name as rule_name, a.kind, a.severity, a.deployment_uid,
+       i.source_individual_id as animal, i.scientific_name as species, t.source_tag_id as tag,
+       t.manufacturer as vendor, {opened} as opened_at, {closed} as closed_at, a.close_reason, a.message,
+       a.lon, a.lat, {fix_ts} as fix_ts, a.event_uid, a.details
+from ops.alert a
+join ops.alert_rule r on r.study_uid = a.study_uid and r.rule_id = a.rule_id
+left join canonical.deployment d on d.uid = a.deployment_uid
+left join canonical.individual i on i.uid = d.individual_uid
+left join canonical.tag t on t.uid = d.tag_uid
+where {where}
+order by a.opened_at desc, a.id desc
+limit %(limit)s
+"""
+ALERT_STATUS = {"open": "a.closed_at is null", "closed": "a.closed_at is not null", "all": "true"}
+
+
+@app.get("/api/alerts")
+def alert_list(
+    status: str = Query("all", pattern="^(open|closed|all)$"),
+    study: str | None = None,
+    limit: int = Query(500, ge=1, le=5000),
+    conn=Depends(get_conn),
+):
+    """Alerts (animalcentral alerts / watch), newest first. Times are UTC ISO strings; lon/lat/fix_ts are the fix
+    that opened the alert (null for a tag that never reported)."""
+    where, params = [ALERT_STATUS[status]], {"limit": limit}
+    if study:
+        where.append("a.study_uid = %(study)s")
+        params["study"] = study
+    sql = ALERTS_SQL.format(opened=_utc_iso("a.opened_at"), closed=_utc_iso("a.closed_at"),
+                            fix_ts=_utc_iso("a.fix_ts"), where=" and ".join(where))
+    return conn.execute(sql, params).fetchall()
+
+
+@app.get("/api/alert-areas")
+def alert_areas(study: str | None = None, conn=Depends(get_conn)):
+    """The geofence rules' areas as a GeoJSON FeatureCollection, for drawing. `label` is a point inside the area."""
+    where, params = ["area is not null"], {}
+    if study:
+        where.append("study_uid = %(study)s")
+        params["study"] = study
+    rows = conn.execute(
+        "select study_uid, rule_id, name, area_name, severity, settings->>'on' as on_, "
+        "ST_AsGeoJSON(area)::json as geometry, ST_X(ST_PointOnSurface(area)) as lx, "
+        f"ST_Y(ST_PointOnSurface(area)) as ly from ops.alert_rule where {' and '.join(where)} "
+        "order by study_uid, rule_id", params).fetchall()
+    return {"type": "FeatureCollection", "features": [
+        {"type": "Feature", "geometry": r["geometry"], "properties": {
+            "study_uid": r["study_uid"], "rule_id": r["rule_id"], "name": r["name"], "area_name": r["area_name"],
+            "on": r["on_"], "severity": r["severity"], "label": [r["lx"], r["ly"]]}} for r in rows]}
+
+
 @app.get("/api/runs")
 def runs(conn=Depends(get_conn)):
     errors = conn.execute(
