@@ -213,8 +213,8 @@ administrator), create an API key for that user, and put it in `.env` as `TB_API
 
 **A ready-made dashboard.** `thingsboard/wildlife-monitoring-dashboard.json` (the Wildlife Monitoring & Tracking
 Center) shows every `animal-tag` device. Import it under Dashboards, +, Import dashboard.
-- **Header:** tags tracked, tags with a fix in the last 48 h, the collars' mean battery voltage, marine and land
-  counts.
+- **Header:** tags tracked, tags with a fix in the last 48 h, the lowest collar battery (and which collar), marine
+  and land counts.
 - **Central Operations:** a map of the latest positions, a table of every tag (species, vendor, Argos class, battery,
   error radius, QC flags, age of the last fix), the battery voltage chart and the alarms.
 - **Marine Wildlife and Land & Avian:** the same by group. The groups are dashboard filters on the `species`
