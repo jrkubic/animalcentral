@@ -1,8 +1,60 @@
 # animalcentral
 
-One catalog and map for animal tracking data across Movebank, the Animal Telemetry Network (ATN) and the Ocean Tracking Network (OTN, via OBIS).
+One catalog and map for animal tracking data across Movebank, the Animal Telemetry Network (ATN) and the Ocean Tracking Network (OTN, via OBIS), and for your own tags alongside them.
 
 Design: `docs/plans/2026-11-10-animalcentral-design.md`.
+
+## What it solves
+
+- **"Who has tracked this species here before?"** Public tracking data sits in three catalogs with three search
+  tools. animalcentral loads them into one map: 8,867 Movebank studies, 404 ATN datasets and 125 OTN datasets, with
+  16.7M Movebank fixes in the US Atlantic pilot region. Filter by species, source, study and year. Zoomed out, a
+  heatmap shows where tracking has happened. "Download CSV for this view" exports exactly what you are looking at,
+  with each row's licence and citation; studies with custom licence terms are left out unless you ask for them.
+  (Run it, What is loaded.)
+- **Your own tags are spread across four vendor portals.** Wildlife Computers, Lotek, Argos (CLS) and Kinéis each
+  have their own portal and file format. One team file lists your deployments, and `import` reads every vendor's
+  files into one study. Each fix is matched to the animal its tag was on at that time; a fix outside every deployment
+  is kept and reported, not lost. Importing a file twice changes nothing. Your tags stay private on your machine and
+  draw in magenta over the public data. (Import your own tags.)
+- **Downloading new fixes by hand.** `watch` pulls each vendor's API on a schedule (every 15 minutes by default)
+  through the same path as a file import, so new fixes reach the map on their own. (Live feeds. The vendor clients
+  follow each vendor's documentation but haven't yet been run against a live account.)
+- **Bad positions mixed in with good ones.** Argos positions can be kilometres off. QC flags three kinds of suspect
+  fix without deleting anything:
+  - Argos classes B and Z;
+  - fixes that imply an impossible speed for the species;
+  - near-identical fixes of the same species from two sources (the same animal in both catalogs).
+
+  The map hides flagged fixes, and the export keeps them, with the flag on each row.
+- **Problems noticed weeks late.** Alert rules watch your tags and say so as soon as the data shows it:
+  - **silence:** a tag stops reporting (battery, failure, or an animal that died out of view);
+  - **geofence:** an animal enters or leaves an area, such as a wind energy lease, shipping lane, fisheries closure or
+    protected area;
+  - **stationary:** an animal stays within a small radius for days (possible mortality or a shed tag);
+  - **battery:** a collar's battery is running down (Lotek, which reports a voltage), so you can act while it still
+    reports.
+
+  Each alert is a ring on the map and a JSON POST to your webhook. (Alerts.)
+- **Day-to-day operations.** `push thingsboard` turns each deployment into a ThingsBoard device, each fix into
+  telemetry and each open alert into an alarm. The Wildlife Monitoring & Tracking Center dashboard shows:
+  - which tags reported in the last 48 hours;
+  - the lowest collar battery;
+  - marine and land & avian views;
+  - a page per animal with a trajectory replay.
+
+  ThingsBoard adds what animalcentral doesn't build: acknowledging and assigning alarms, alarm history, and
+  notification rules (email, SMS, Slack) that you set up in ThingsBoard without code. (ThingsBoard.)
+- **Running it yourself.** Everything runs in Docker on one machine. The same stack runs on a 64-bit Raspberry Pi
+  for an always-on setup at home. (Running it on a Raspberry Pi.)
+
+**An example.** A loggerhead's tag reports a fix inside the Kitty Hawk wind energy area. The next `watch` cycle:
+1. imports the fix and runs QC on it;
+2. opens a geofence alert and POSTs it to your webhook, with a link that opens it on the map;
+3. raises a "Turtle in the Kitty Hawk wind energy area" alarm on the turtle's ThingsBoard device.
+
+When a later fix is outside the area, the alert closes and the alarm is cleared. The demo team (`demo/`) shows this,
+plus a silent tag, a turtle that stopped moving and a fading osprey collar, all without a vendor account.
 
 ## Run it
 
