@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .env
 .pytest_cache/
+
+# Your team files (README, Running it in Docker): deployments and contacts stay on your machine
+teams/

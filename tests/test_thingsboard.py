@@ -618,3 +618,9 @@ def test_the_committed_dashboard_follows_animal_tags_by_type_and_species_and_rea
         for s in sources:
             used |= {k["name"] for k in s.get("dataKeys", []) if k["type"] in ("timeseries", "attribute")}
     assert used <= written and {"latitude", "longitude", "battery_v", "species"} <= used  # no key the sink never writes
+
+def test_an_environment_url_overrides_the_team_file_s_for_a_container_next_to_thingsboard():
+    settings = {"url": URL, "api_key_env": "K"}
+    assert thingsboard.Client(settings, {"K": API_KEY}).url == URL
+    inside = thingsboard.Client(settings, {"K": API_KEY, thingsboard.URL_ENV: "http://thingsboard:8080/"})
+    assert inside.url == "http://thingsboard:8080"
