@@ -234,7 +234,8 @@ function alertHtml(a) {
       <dt>Tag</dt><dd>${esc(a.vendor)} ${esc(a.tag)}</dd>
       <dt>Opened</dt><dd>${esc(fmtTs(a.opened_at))}</dd>
       <dt>Closed</dt><dd>${esc(closed)}</dd>
-      <dt>Fix</dt><dd>${esc(fix)}</dd></dl></div>`;
+      <dt>Fix</dt><dd>${esc(fix)}</dd></dl>
+      <p><a href="#animal=${esc(encodeURIComponent(a.deployment_uid))}">Open ${esc(a.animal)}'s page</a></p></div>`;
 }
 
 function renderAlerts() {
@@ -283,10 +284,200 @@ async function loadAlertAreas() {
   }
 }
 
-// `#alert=<id>` (the link in a notification) opens that alert.
+// `#alert=<id>` (the link in a notification) opens that alert; `#animal=<deployment uid>` opens that animal's page.
 function focusHash() {
   const m = location.hash.match(/^#alert=(\d+)$/);
   if (m) showAlert(Number(m[1]), true);
+  const a = location.hash.match(/^#animal=(.+)$/);
+  if (a && decodeURIComponent(a[1]) !== animal?.uid) openAnimal(decodeURIComponent(a[1]));
+}
+
+// --- Your tags and the animal page (/api/tags, /api/fixes) ---------------------------------------------------------
+// What ThingsBoard's dashboard showed, on our own map: which tags reported lately, the lowest collar battery, and a
+// page per animal with its battery, a replay of its track and its fix history.
+const QUIET_MS = 48 * 3600 * 1000; // a tag is reporting with a fix in the last 48 h
+const REPLAY_TICKS = 400; // a replay takes about REPLAY_TICKS * REPLAY_MS, whatever the number of fixes
+const REPLAY_MS = 40;
+const HISTORY_ROWS = 200;
+let tagRows = [];
+let animal = null; // the open page: { uid, fixes, track, index, timer }
+const EMPTY = { type: "FeatureCollection", features: [] };
+
+function ago(iso) {
+  if (!iso) return "no fix yet";
+  const h = (Date.now() - Date.parse(iso)) / 3600000;
+  if (h < 1) return "under 1 h ago";
+  return h < 48 ? `${Math.round(h)} h ago` : `${Math.round(h / 24)} d ago`;
+}
+const isReporting = (t) => Boolean(t.last_fix) && Date.now() - Date.parse(t.last_fix) < QUIET_MS;
+const isLow = (t) => t.battery_v !== null && t.battery_alert_v !== null && t.battery_v < t.battery_alert_v;
+
+function tagItem(t) {
+  const volts = t.battery_v === null ? "" : ` · ${t.battery_v.toFixed(2)} V`;
+  const alerts = t.open_alerts ? ` · ${t.open_alerts} open alert${t.open_alerts > 1 ? "s" : ""}` : "";
+  return `<li><a href="#animal=${esc(encodeURIComponent(t.uid))}" data-animal="${esc(t.uid)}">` +
+    `<span class="age ${esc(isReporting(t) ? "on" : "off")}">${esc(ago(t.last_fix))}</span>` +
+    `<b>${esc(t.animal)}</b> <i>${esc(t.species)}</i><span class="when">${esc(t.vendor)} ${esc(t.tag)}` +
+    `<span class="${esc(isLow(t) ? "low" : "")}">${esc(volts)}</span>${esc(alerts)}</span></a></li>`;
+}
+
+function tagsSummary() {
+  const collars = tagRows.filter((t) => t.battery_v !== null);
+  const lowest = collars.reduce((a, b) => (b.battery_v < a.battery_v ? b : a), collars[0]);
+  const battery = lowest
+    ? `<div class="${esc(isLow(lowest) ? "crit" : "")}"><b>${esc(lowest.battery_v.toFixed(2))} V</b>` +
+      `lowest: ${esc(lowest.animal)}</div>`
+    : `<div><b>&mdash;</b>no battery data</div>`;
+  return `<div><b>${esc(tagRows.length)}</b>tags</div>` +
+    `<div><b>${esc(tagRows.filter(isReporting).length)}</b>fix in 48 h</div>${battery}`;
+}
+
+function renderTags() {
+  $("tags").hidden = !tagRows.length;
+  $("tags_summary").innerHTML = tagsSummary();
+  $("tag_list").innerHTML = tagRows.map(tagItem).join("");
+  document.querySelectorAll("#tag_list a[data-animal]").forEach((link) => link.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    openAnimal(link.dataset.animal);
+  }));
+}
+
+async function loadTags() {
+  try {
+    const r = await fetch("/api/tags");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    tagRows = await r.json();
+  } catch (err) {
+    console.error("could not load your tags", err);
+    return;
+  }
+  renderTags();
+}
+
+// The collar's main battery over the deployment, with the battery alert's threshold as a dashed line.
+function batteryChart(fixes, alertV) {
+  const pts = fixes.filter((f) => f.battery_v !== null);
+  if (pts.length < 2) return "";
+  const W = 360, H = 130, L = 30, R = 6, T = 6, B = 18;
+  const t0 = Date.parse(pts[0].ts), t1 = Date.parse(pts[pts.length - 1].ts);
+  const vs = pts.map((f) => f.battery_v).concat(alertV === null ? [] : [alertV]);
+  const lo = Math.min(...vs) - 0.05, hi = Math.max(...vs) + 0.05;
+  const x = (ts) => L + (W - L - R) * (Date.parse(ts) - t0) / Math.max(1, t1 - t0);
+  const y = (v) => T + (H - T - B) * (hi - v) / (hi - lo);
+  const line = pts.map((f) => `${x(f.ts).toFixed(1)},${y(f.battery_v).toFixed(1)}`).join(" ");
+  const ticks = [hi - 0.05, (hi + lo) / 2, lo + 0.05].map((v) =>
+    `<text x="${esc(L - 3)}" y="${esc(y(v) + 3)}" text-anchor="end">${esc(v.toFixed(2))}</text>`).join("");
+  const thr = alertV === null ? "" : `<line class="thr" x1="${esc(L)}" x2="${esc(W - R)}" y1="${esc(y(alertV))}" ` +
+    `y2="${esc(y(alertV))}"/><text class="thr" x="${esc(W - R)}" y="${esc(y(alertV) - 3)}" text-anchor="end">` +
+    `alert under ${esc(alertV)} V</text>`;
+  const dates = `<text x="${esc(L)}" y="${esc(H - 4)}">${esc(pts[0].ts.slice(0, 10))}</text>` +
+    `<text x="${esc(W - R)}" y="${esc(H - 4)}" text-anchor="end">${esc(pts[pts.length - 1].ts.slice(0, 10))}</text>`;
+  return `<h3>Battery</h3><svg class="chart" viewBox="0 0 ${esc(W)} ${esc(H)}">${ticks}${thr}${dates}` +
+    `<polyline points="${esc(line)}"/></svg>`;
+}
+
+function historyRows(fixes) {
+  return fixes.slice(-HISTORY_ROWS).reverse().map((f) => `<tr class="${esc(f.qc_flags.length ? "flagged" : "")}">` +
+    `<td>${esc(fmtTs(f.ts).replace(" UTC", ""))}</td><td>${esc(f.lat.toFixed(3))}, ${esc(f.lon.toFixed(3))}</td>` +
+    `<td>${esc(f.loc_quality)}</td><td>${esc(f.battery_v === null ? "" : f.battery_v.toFixed(2))}</td>` +
+    `<td>${esc(f.qc_flags.join(", "))}</td></tr>`).join("");
+}
+
+function animalHtml(t, fixes) {
+  const flagged = fixes.filter((f) => f.qc_flags.length).length;
+  const off = t.deploy_off ? t.deploy_off.slice(0, 10) : "still deployed";
+  const status = isReporting(t) ? "Reporting" : "Quiet";
+  const where = t.lat === null ? "" : ` at ${t.lat.toFixed(4)}, ${t.lon.toFixed(4)}`;
+  const volts = t.battery_v === null ? "not reported by this tag" : `${t.battery_v.toFixed(2)} V`;
+  const shown = Math.min(HISTORY_ROWS, fixes.length);
+  return `<h2>${esc(t.animal)} <span class="age ${esc(isReporting(t) ? "on" : "off")}">${esc(status)}</span></h2>
+    <p class="sub"><i>${esc(t.species)}</i> · ${esc(t.vendor)} ${esc(t.tag)} · last fix ${esc(ago(t.last_fix))}</p><dl>
+    <dt>Deployed</dt><dd>${esc((t.deploy_on || "?").slice(0, 10))} to ${esc(off)}</dd>
+    <dt>Last fix</dt><dd>${esc(fmtTs(t.last_fix))}${esc(where)}</dd>
+    <dt>Fixes</dt><dd>${esc(t.n_fixes)} (${esc(flagged)} QC-flagged, hidden from the track)</dd>
+    <dt>Battery</dt><dd class="${esc(isLow(t) ? "low" : "")}">${esc(volts)}</dd>
+    <dt>Open alerts</dt><dd>${esc(t.open_alerts)}</dd></dl>
+    ${batteryChart(fixes, t.battery_alert_v)}
+    <h3>Replay</h3>
+    <div class="replay"><button type="button" data-replay="play" aria-label="Play">&#9654;</button>
+      <input type="range" data-replay="slider" min="0" max="0" value="0"><span data-replay="at"></span></div>
+    <h3>Fix history <span class="sub">(newest ${esc(shown)} of ${esc(fixes.length)})</span></h3>
+    <table class="history"><thead><tr><th>UTC</th><th>Position</th><th>Class</th><th>V</th><th>QC</th></tr></thead>
+    <tbody>${historyRows(fixes)}</tbody></table>`;
+}
+
+const replayEl = (name) => $("animal_body").querySelector(`[data-replay="${name}"]`);
+
+// The track up to fix i, and a marker at fix i. The whole track stays drawn faintly underneath.
+function showReplay(i) {
+  const track = animal.track;
+  animal.index = i;
+  const done = track.slice(0, i + 1).map((f) => [f.lon, f.lat]);
+  map.getSource("animal-trail").setData(done.length > 1
+    ? { type: "Feature", geometry: { type: "LineString", coordinates: done } } : EMPTY);
+  map.getSource("animal-now").setData({ type: "Feature",
+    geometry: { type: "Point", coordinates: done[done.length - 1] } });
+  replayEl("slider").value = String(i);
+  replayEl("at").textContent = fmtTs(track[i].ts);
+}
+
+function stopReplay() {
+  if (animal?.timer) clearInterval(animal.timer);
+  if (animal) animal.timer = null;
+  const button = animal && replayEl("play");
+  if (button) button.textContent = "\u25B6";
+}
+
+function toggleReplay() {
+  if (animal.timer) { stopReplay(); return; }
+  const last = animal.track.length - 1;
+  if (animal.index >= last) showReplay(0);
+  const step = Math.max(1, Math.ceil(last / REPLAY_TICKS));
+  replayEl("play").textContent = "\u275A\u275A";
+  animal.timer = setInterval(() => {
+    showReplay(Math.min(last, animal.index + step));
+    if (animal.index >= last) stopReplay();
+  }, REPLAY_MS);
+}
+
+async function openAnimal(uid) {
+  history.replaceState(null, "", `#animal=${encodeURIComponent(uid)}`);
+  if (!tagRows.length) await loadTags();
+  const t = tagRows.find((r) => r.uid === uid);
+  if (!t) return;
+  stopReplay();
+  $("animal").hidden = false;
+  $("animal_body").innerHTML = `<p class="sub">Loading ${esc(t.animal)}...</p>`;
+  let fixes;
+  try {
+    const r = await fetch(`/api/fixes?deployment=${encodeURIComponent(uid)}`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    fixes = await r.json();
+  } catch (err) {
+    $("animal_body").innerHTML = `<p class="sub">Could not load ${esc(t.animal)}'s fixes (${esc(err.message)}).</p>`;
+    return;
+  }
+  // The track the map draws for your tags leaves QC-flagged fixes out; so does the replay.
+  animal = { uid, fixes, track: fixes.filter((f) => !f.qc_flags.length), index: 0, timer: null };
+  $("animal_body").innerHTML = animalHtml(t, fixes);
+  const coords = animal.track.map((f) => [f.lon, f.lat]);
+  map.getSource("animal-track").setData(coords.length > 1
+    ? { type: "Feature", geometry: { type: "LineString", coordinates: coords } } : EMPTY);
+  if (!coords.length) return;
+  replayEl("slider").max = String(coords.length - 1);
+  replayEl("slider").addEventListener("input", (ev) => { stopReplay(); showReplay(Number(ev.target.value)); });
+  replayEl("play").addEventListener("click", toggleReplay);
+  showReplay(coords.length - 1);
+  const bounds = coords.reduce((b, c) => b.extend(c), new maplibregl.LngLatBounds(coords[0], coords[0]));
+  map.fitBounds(bounds, { padding: { top: 40, bottom: 40, left: 40, right: 440 }, maxZoom: 10, duration: 800 });
+}
+
+function closeAnimal() {
+  stopReplay();
+  animal = null;
+  $("animal").hidden = true;
+  for (const id of ["animal-track", "animal-trail", "animal-now"]) map.getSource(id)?.setData(EMPTY);
+  history.replaceState(null, "", location.pathname + location.search);
 }
 
 let popup = null;
@@ -405,15 +596,24 @@ map.on("load", async () => {
              "circle-stroke-color": ["match", ["get", "severity"], "critical", SEVERITY.critical,
                                      "warning", SEVERITY.warning, SEVERITY.info],
              "circle-stroke-opacity": ["case", ["get", "closed"], 0.3, 1] } });
+  // The open animal page: its whole track faint, the replayed part bold, and a marker at the replayed fix.
+  for (const id of ["animal-track", "animal-trail", "animal-now"]) map.addSource(id, { type: "geojson", data: EMPTY });
+  map.addLayer({ id: "animal-track", type: "line", source: "animal-track",
+    paint: { "line-color": "#be185d", "line-width": 2, "line-opacity": 0.35 } });
+  map.addLayer({ id: "animal-trail", type: "line", source: "animal-trail",
+    paint: { "line-color": "#831843", "line-width": 3.5 } });
+  map.addLayer({ id: "animal-now", type: "circle", source: "animal-now",
+    paint: { "circle-radius": 7, "circle-color": "#831843", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+  $("animal_close").addEventListener("click", closeAnimal);
   document.querySelectorAll("#panel select, #panel input:not(#density)").forEach((el) => el.addEventListener("change", apply));
   $("density").addEventListener("change", applyDensity);
   applyDensity();
   map.on("moveend", updateExport);
   apply();
   loadAlertAreas();
-  loadAlerts().then(focusHash);
+  Promise.all([loadAlerts(), loadTags()]).then(focusHash);
   window.addEventListener("hashchange", focusHash);
-  setInterval(loadAlerts, ALERTS_EVERY_MS);
+  setInterval(() => { loadAlerts(); loadTags(); }, ALERTS_EVERY_MS);
   try {
     const species = await (await fetch("/api/species")).json();
     for (const name of species) $("species").add(new Option(name, name));

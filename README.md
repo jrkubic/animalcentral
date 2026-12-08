@@ -218,6 +218,23 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
 - **The map** draws open alerts as rings (red critical, amber warning) and the 20 most recently closed ones faintly,
   outlines geofence areas with dashes, and lists alerts in the panel. Click one to fly to it.
 
+## Your tags on the map
+
+The panel starts with your own tags:
+- **The summary:** how many tags you have, how many sent a fix in the last 48 hours, and the lowest collar battery
+  (red when it is under the battery alert's threshold).
+- **The list:** each tag with the age of its last fix (green under 48 hours, red after), its battery where the vendor
+  reports one (Lotek), and its open alerts.
+
+Click a tag, or "Open … page" in an alert's popup, for **the animal's page**:
+- its deployment, last fix and fix count;
+- a battery chart with the alert threshold as a dashed line;
+- a **replay** that draws the track fix by fix, with a slider and a play button;
+- the newest 200 fixes with Argos class, battery and QC flags.
+
+The page has its own link (`#animal=<deployment>`), like an alert's (`#alert=<id>`). QC-flagged fixes are listed but
+left out of the track and the replay, as they are on the map.
+
 ## ThingsBoard
 
 `push thingsboard` hands a team's tags to [ThingsBoard](https://thingsboard.io) CE, an open IoT platform with

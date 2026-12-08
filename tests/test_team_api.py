@@ -75,3 +75,32 @@ def test_page_offers_the_team_source_access_and_colour():
     assert '<option value="private">Your tags (private)</option>' in html
     assert '"team", "#be185d"' in js and re.search(r"\.sw\.team \{ background: #be185d; \}", css)
     assert "/api/deployments/" in js  # team track popups show the deployment
+
+
+@pytest.mark.db
+def test_your_tags_with_last_fix_battery_threshold_and_open_alerts(client, db):
+    from psycopg.types.json import Jsonb
+    db.execute("insert into raw.record (source, kind, source_key, payload) values ('team', 'fix', 'k2', %s)",
+               (Jsonb({"row": {"extras": {"main_v": 3.31}}}),))
+    db.execute("insert into ops.alert_rule (study_uid, rule_id, kind, name, severity, settings) values "
+               "('team:demo', 'low', 'battery', 'Battery low', 'warning', %s), "
+               "('team:demo', 'other', 'battery', 'Not this species', 'warning', %s)",
+               (Jsonb({"below_v": 3.4, "species": ["Caretta caretta"]}), Jsonb({"below_v": 3.6, "species": ["X y"]})))
+    db.commit()
+    (tag,) = client.get("/api/tags").json()  # the ATN track is public data, not one of your tags
+    assert {k: tag[k] for k in ("uid", "animal", "species", "tag", "vendor", "n_fixes", "last_fix", "battery_v",
+                                "battery_ts", "battery_alert_v", "open_alerts")} == {
+        "uid": DEP_UID, "animal": "LH-01", "species": "Caretta caretta", "tag": "235617",
+        "vendor": "Wildlife Computers", "n_fixes": 2, "last_fix": "2024-07-02T10:00:00Z", "battery_v": 3.31,
+        "battery_ts": "2024-07-02T10:00:00Z", "battery_alert_v": 3.4, "open_alerts": 0}
+    assert (tag["lon"], tag["lat"]) == (-75.2, 35.3)
+
+
+@pytest.mark.db
+def test_an_animal_s_fixes_in_time_order_for_its_page(client):
+    fixes = client.get("/api/fixes", params={"deployment": DEP_UID}).json()
+    assert [f["ts"] for f in fixes] == ["2024-07-01T10:00:00Z", "2024-07-02T10:00:00Z"]
+    assert set(fixes[0]) == {"ts", "lon", "lat", "sensor_type", "loc_quality", "loc_error_m", "qc_flags", "battery_v"}
+    newest = client.get("/api/fixes", params={"deployment": DEP_UID, "limit": 1}).json()
+    assert [f["ts"] for f in newest] == ["2024-07-02T10:00:00Z"]
+    assert client.get("/api/fixes", params={"deployment": "team:demo:dep:nope"}).status_code == 404

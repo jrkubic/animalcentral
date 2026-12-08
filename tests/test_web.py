@@ -284,3 +284,23 @@ def test_density_tiles_use_the_band_for_their_zoom(tile_data, db):
     assert n[3] < n[5] < n[7] < n[9]
     assert tile_data("event_density", 11, 597, 811) == b""  # the page has faded density out by then
     assert tile_data("tracks", 11, 597, 811) != b""  # (that tile does hold the fixture)
+
+
+def test_page_has_your_tags_and_the_animal_page():
+    html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    assert '<section id="tags" hidden>' in html and '<aside id="animal" hidden>' in html
+    assert '"/api/tags"' in js and "/api/fixes?deployment=" in js
+    assert "#animal=" in js and "Open ${esc(a.animal)}'s page" in js  # alert popups link to the animal's page
+    for layer in ("animal-track", "animal-trail", "animal-now"):
+        assert f'id: "{layer}"' in js
+    assert "QUIET_MS = 48 * 3600 * 1000" in js  # reporting: a fix in the last 48 h, as on the dashboard
+
+
+def test_tag_and_animal_html_escape_every_value():
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    # pieces built just before, escaping their own values
+    built = {"batteryChart(fixes, t.battery_alert_v)", "historyRows(fixes)", "battery", "ticks", "thr", "dates"}
+    for name in ("tagItem", "tagsSummary", "animalHtml", "historyRows", "batteryChart"):
+        values = re.findall(r"\$\{(.*?)\}", function_body(js, name).rsplit("return ", 1)[1])  # the HTML returned
+        assert values and all(v.startswith("esc(") or v in built for v in values), (name, values)
