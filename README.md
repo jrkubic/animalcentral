@@ -387,3 +387,9 @@ The first live run (2026-11-11) took about 35 minutes. The 8 big Movebank studie
 - **The CSV export stops at 500k rows by default** (`limit`, up to 2M) and then ends with a `# TRUNCATED: ...` line. Narrow the view, or read it with `comment="#"` in pandas. "Download CSV for this view" includes QC-flagged fixes the map hides.
 - Movebank `visible` / `manually_marked_outlier` attributes are not read yet, so owner-marked outliers are included.
 - **Licenses:** CC_BY_NC studies are non-commercial only. CUSTOM-license studies are left out of the export unless you ask for `include_restricted=true`.
+
+## Licence
+
+The code is MIT-licensed (`LICENSE`). The data it loads is not: each Movebank study, ATN dataset and OTN dataset
+keeps its owner's licence, which animalcentral records per row and carries into every export. The demo team
+(`demo/`) is synthetic and free to use.
