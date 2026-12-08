@@ -4,6 +4,14 @@ One catalog and map for animal tracking data across Movebank, the Animal Telemet
 
 Design: `docs/plans/2026-11-10-animalcentral-design.md`.
 
+## See it
+
+A 2½-minute captioned walkthrough with the synthetic demo team: [docs/media/animalcentral-demo.mp4](docs/media/animalcentral-demo.mp4).
+
+| One map across Movebank, ATN, OTN and your tags | Alerts on your tags | An animal's page, with a replay of its track |
+|---|---|---|
+| ![The map zooming into the North Carolina coast](docs/img/demo-map.gif) | ![A geofence alert: a turtle in the Kitty Hawk wind energy area](docs/img/demo-alerts.gif) | ![An osprey's page: battery chart, and its migration replayed](docs/img/demo-replay.gif) |
+
 ## What it solves
 
 - **"Who has tracked this species here before?"** Public tracking data sits in three catalogs with three search
