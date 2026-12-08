@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>animalcentral</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -11,6 +12,11 @@
   <aside id="panel">
     <h1>animalcentral</h1>
     <p class="sub">What is tracked here, across Movebank, ATN, OTN and your own tags.</p>
+    <section id="tags" hidden>
+      <h2>Your tags</h2>
+      <div id="tags_summary" class="stats"></div>
+      <ul id="tag_list"></ul>
+    </section>
     <section id="alerts" hidden>
       <h2>Alerts</h2>
       <ul id="alert_list"></ul>
@@ -51,6 +57,10 @@
       Studies whose license restricts redistribution are left out of the CSV.</p>
   </aside>
   <div id="map"></div>
+  <aside id="animal" hidden>
+    <button id="animal_close" class="close" type="button" aria-label="Close">&times;</button>
+    <div id="animal_body"></div>
+  </aside>
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script src="app.js"></script>
 </body>

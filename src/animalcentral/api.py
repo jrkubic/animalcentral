@@ -293,6 +293,70 @@ def alert_areas(study: str | None = None, conn=Depends(get_conn)):
             "on": r["on_"], "severity": r["severity"], "label": [r["lx"], r["ly"]]}} for r in rows]}
 
 
+# Fixes of animals, not acoustic detections or deployment markers. The battery voltage comes with the fix where the
+# vendor reports one (Lotek's Main [V], kept in the raw row's extras), as the battery alert rule reads it.
+FIX_KINDS = "e.sensor_type not in ('acoustic', 'deployment')"
+VOLTS = "(r.payload #>> '{row,extras,main_v}')::float8"
+RAW_ROW = "raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id"
+# Your own tags (source team), with what the panel and the animal page show: the last fix, the latest battery
+# reading, and how many alerts are open.
+TAGS_SQL = f"""
+select d.uid, i.study_uid, i.source_individual_id as animal, i.scientific_name as species, t.source_tag_id as tag,
+       t.manufacturer as vendor, {_utc_iso("d.deploy_on")} as deploy_on, {_utc_iso("d.deploy_off")} as deploy_off,
+       c.n_fixes, {_utc_iso("f.ts")} as last_fix, f.lon, f.lat, f.loc_quality, b.volts as battery_v,
+       {_utc_iso("b.ts")} as battery_ts,
+       (select count(*) from ops.alert a where a.deployment_uid = d.uid and a.closed_at is null) as open_alerts
+from canonical.deployment d
+join canonical.individual i on i.uid = d.individual_uid
+join canonical.tag t on t.uid = d.tag_uid
+left join lateral (select count(*) as n_fixes from canonical.event e
+                   where e.deployment_uid = d.uid and {FIX_KINDS}) c on true
+left join lateral (select e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.loc_quality from canonical.event e
+                   where e.deployment_uid = d.uid and {FIX_KINDS} order by e.ts desc limit 1) f on true
+left join lateral (select e.ts, {VOLTS} as volts from canonical.event e join {RAW_ROW}
+                   where e.deployment_uid = d.uid and r.payload #>> '{{row,extras,main_v}}' is not null
+                   order by e.ts desc limit 1) b on true
+where t.source = 'team'
+order by i.source_individual_id, d.deploy_on
+"""
+FIXES_SQL = f"""
+select * from (
+  select {_utc_iso("e.ts")} as ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type, e.loc_quality,
+         e.loc_error_m, e.qc_flags, {VOLTS} as battery_v
+  from canonical.event e left join {RAW_ROW}
+  where e.deployment_uid = %(uid)s and {FIX_KINDS}
+  order by e.ts desc limit %(limit)s
+) newest order by ts
+"""
+
+
+def _battery_alert_v(rules: list[dict], study_uid: str, animal: str, species: str) -> float | None:
+    """The battery voltage an alert rule fires under for this animal (the highest, if several rules apply)."""
+    found = [r["settings"]["below_v"] for r in rules if r["study_uid"] == study_uid and "below_v" in r["settings"]
+             and animal in r["settings"].get("animals", [animal])
+             and species in r["settings"].get("species", [species])]
+    return max(found) if found else None
+
+
+@app.get("/api/tags")
+def tags(conn=Depends(get_conn)):
+    """Your own tags: each deployment with its last fix and how old it is (UTC ISO), its latest battery reading
+    (where the vendor reports one) and the battery alert threshold that applies, and its open alerts."""
+    rows = conn.execute(TAGS_SQL).fetchall()
+    rules = conn.execute("select study_uid, settings from ops.alert_rule where kind = 'battery'").fetchall()
+    return [{**r, "battery_alert_v": _battery_alert_v(rules, r["study_uid"], r["animal"], r["species"])} for r in rows]
+
+
+@app.get("/api/fixes")
+def deployment_fixes(deployment: str, limit: int = Query(5000, ge=1, le=50000), conn=Depends(get_conn)):
+    """One animal's fixes in time order (the newest `limit`), for its page: position, Argos class, error radius, QC
+    flags and battery voltage. (Not under /api/deployments/: that route takes the rest of the path as the uid.)"""
+    uid = deployment
+    if conn.execute("select 1 from canonical.deployment where uid = %(uid)s", {"uid": uid}).fetchone() is None:
+        raise HTTPException(404, f"No deployment with uid {uid}")
+    return conn.execute(FIXES_SQL, {"uid": uid, "limit": limit}).fetchall()
+
+
 @app.get("/api/runs")
 def runs(conn=Depends(get_conn)):
     errors = conn.execute(
