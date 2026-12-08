@@ -59,10 +59,10 @@ services:
     profiles: [app]
     build: .
     image: animalcentral
-    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    command: ["serve", "--host", "0.0.0.0", "--port", "8090"]
     environment:
       DATABASE_URL: postgresql://animalcentral:animalcentral@db:5432/animalcentral
-    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:8000:8000"]
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:${MAP_PORT:-8090}:8090"]  # MAP_PORT if 8090 is taken on this machine
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped

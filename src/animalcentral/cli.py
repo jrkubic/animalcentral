@@ -433,7 +433,7 @@ def report() -> None:
 
 
 @app.command()
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8090) -> None:
     """Run the API and map page."""
     import uvicorn
 

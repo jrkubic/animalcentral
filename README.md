@@ -66,7 +66,7 @@ uv sync
 uv run animalcentral init-db                 # also rebuilds the tile views (~50 s at 18.7M events; tiles pause meanwhile)
 uv run --env-file .env animalcentral ingest all --accept-licenses   # accepts each Movebank study's license on your account
 docker compose up -d martin
-uv run animalcentral serve                   # http://localhost:8000
+uv run animalcentral serve                   # http://localhost:8090 (--port to change it)
 uv run animalcentral report                  # counts, skips and mapping errors per source
 ```
 
@@ -188,7 +188,7 @@ readings = 3                         # optional (the default); closes after as m
 
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
-map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
+map_url = "http://localhost:8090/"             # the map link in each notification (this is the default)
 ```
 
 ```
@@ -285,7 +285,7 @@ from 2024, so pick Custom to see them.
 ## Running it in Docker
 
 `uv run animalcentral ...` stops when its terminal closes. For an always-on setup, the `app` profile runs
-animalcentral itself in containers next to the database: `map` (the map and API, http://localhost:8000) and `watch`
+animalcentral itself in containers next to the database: `map` (the map and API, http://localhost:8090) and `watch`
 (the live-feed loop over one team file). Both restart on failure and after a reboot, as do the database and
 ThingsBoard, provided Docker itself starts at boot: it does on a Pi, and on Windows Docker Desktop needs "Start Docker
 Desktop when you sign in" turned on.
@@ -303,12 +303,13 @@ docker compose --profile app --profile thingsboard up -d   # the same, with Thin
   - `TEAMS_DIR` (default `./teams`): the folder mounted read-only at `/teams`;
   - `TEAM_FILE` (default `team.toml`): the team file in that folder;
   - `WATCH_EVERY` (default `15m`): the time between cycles;
+  - `MAP_PORT` (default `8090`): the map's port on this machine, if 8090 is taken by another app;
   - `LISTEN_ADDRESS` (default `127.0.0.1`): see below.
 - **ThingsBoard by service name.** Inside the compose network ThingsBoard is `http://thingsboard:8080`, not
   `localhost`, so `watch` is given `ANIMALCENTRAL_THINGSBOARD_URL`, which overrides the team file's `url`. Keep `url`
   as seen from your own machine for `push` runs there. If ThingsBoard runs elsewhere, set
   `ANIMALCENTRAL_THINGSBOARD_URL` in `.env` to its address.
-- **Other machines on your network.** The map (8000), the tiles (3000) and ThingsBoard (8080) listen on this machine
+- **Other machines on your network.** The map (8090), the tiles (3000) and ThingsBoard (8080) listen on this machine
   only. Set `LISTEN_ADDRESS=0.0.0.0` to open them to your network, for example on a Pi you browse from a laptop or
   phone. There is no login on the map or the tiles, so only do this on a network you trust. The database (5433) stays
   local either way.

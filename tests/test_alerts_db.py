@@ -297,7 +297,7 @@ def test_the_log_notifier_prints_one_line_per_transition(db, make_team):
     assert alerts.notify(db, team, [alerts.LogNotifier(lines.append)]) == (1, None)
     alert_id = stored(db)[0]["id"]
     assert lines == [f"alert opened [warning] LH-01: no fix for more than 48 h (last fix 2024-08-01 10:00 UTC) "
-                     f"http://localhost:8000/#alert={alert_id}"]
+                     f"http://localhost:8090/#alert={alert_id}"]
 
 
 @pytest.mark.db

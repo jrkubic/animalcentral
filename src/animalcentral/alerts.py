@@ -34,7 +34,7 @@ from animalcentral.team import AlertRule, Deployment, Team, iso_z
 log = logging.getLogger(__name__)
 EARTH_M = 6_371_008.8  # mean Earth radius (IUGG)
 MIN_STATIONARY_FIXES = 3  # two Argos fixes can agree by chance; three over `hours` rarely do
-DEFAULT_MAP_URL = "http://localhost:8000/"  # `animalcentral serve`; [notify] map_url overrides it
+DEFAULT_MAP_URL = "http://localhost:8090/"  # `animalcentral serve`; [notify] map_url overrides it
 
 
 class AlertError(RuntimeError):

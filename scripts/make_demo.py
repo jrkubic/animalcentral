@@ -533,7 +533,7 @@ def team_toml() -> str:
         lines += ["", "[[alert]]"] + [f"{k} = {_toml_value(v)}" for k, v in rule.items()]
     lines += ["", "# Alert openings and closings are printed by watch and `alerts --notify`, and POSTed as JSON to",
               "# webhook_url when it is set.", "[notify]", '# webhook_url = "https://hooks.example.org/animalcentral"',
-              'map_url = "http://localhost:8000/"  # the map link in each notification',
+              'map_url = "http://localhost:8090/"  # the map link in each notification',
               "", "# Uncomment to push the tags, their fixes and open alerts to ThingsBoard (README, ThingsBoard):",
               "# uv run --env-file .env animalcentral push thingsboard demo/team.toml",
               "# [thingsboard]", '# url = "http://localhost:8080"', '# api_key_env = "TB_API_KEY"']
