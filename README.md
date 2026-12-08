@@ -45,8 +45,9 @@ Design: `docs/plans/2026-11-10-animalcentral-design.md`.
 
   ThingsBoard adds what animalcentral doesn't build: acknowledging and assigning alarms, alarm history, and
   notification rules (email, SMS, Slack) that you set up in ThingsBoard without code. (ThingsBoard.)
-- **Running it yourself.** Everything runs in Docker on one machine. The same stack runs on a 64-bit Raspberry Pi
-  for an always-on setup at home. (Running it on a Raspberry Pi.)
+- **Running it yourself.** Everything runs in Docker on one machine, animalcentral itself included, restarting
+  after a reboot. The same stack runs on a 64-bit Raspberry Pi for an always-on setup at home. (Running it in Docker,
+  Running it on a Raspberry Pi.)
 
 **An example.** A loggerhead's tag reports a fix inside the Kitty Hawk wind energy area. The next `watch` cycle:
 1. imports the fix and runs QC on it;
@@ -65,7 +66,7 @@ uv sync
 uv run animalcentral init-db                 # also rebuilds the tile views (~50 s at 18.7M events; tiles pause meanwhile)
 uv run --env-file .env animalcentral ingest all --accept-licenses   # accepts each Movebank study's license on your account
 docker compose up -d martin
-uv run animalcentral serve                   # http://localhost:8000
+uv run animalcentral serve                   # http://localhost:8090 (--port to change it)
 uv run animalcentral report                  # counts, skips and mapping errors per source
 ```
 
@@ -187,7 +188,7 @@ readings = 3                         # optional (the default); closes after as m
 
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
-map_url = "http://localhost:8000/"             # the map link in each notification (this is the default)
+map_url = "http://localhost:8090/"             # the map link in each notification (this is the default)
 ```
 
 ```
@@ -281,12 +282,50 @@ from 2024, so pick Custom to see them.
 
 ![The Wildlife Monitoring & Tracking Center with the demo team](docs/img/tb-dashboard.png)
 
+## Running it in Docker
+
+`uv run animalcentral ...` stops when its terminal closes. For an always-on setup, the `app` profile runs
+animalcentral itself in containers next to the database: `map` (the map and API, http://localhost:8090) and `watch`
+(the live-feed loop over one team file). Both restart on failure and after a reboot, as do the database and
+ThingsBoard, provided Docker itself starts at boot: it does on a Pi, and on Windows Docker Desktop needs "Start Docker
+Desktop when you sign in" turned on.
+
+```
+mkdir teams && cp my-project.toml teams/team.toml       # the team file, plus any GeoJSON areas it names
+docker compose --profile app up -d --build              # builds the image, starts db, martin, map and watch
+docker compose --profile app logs -f watch              # each cycle's feed lines and summary
+docker compose run --rm map init-db                     # any other command, in the same image
+docker compose --profile app --profile thingsboard up -d   # the same, with ThingsBoard
+```
+
+- **Settings,** in `.env` next to `docker-compose.yml`. Compose reads them for its own settings, and `watch` gets
+  the whole file as its environment, so the vendor and ThingsBoard credentials named in the team file come from there:
+  - `TEAMS_DIR` (default `./teams`): the folder mounted read-only at `/teams`;
+  - `TEAM_FILE` (default `team.toml`): the team file in that folder;
+  - `WATCH_EVERY` (default `15m`): the time between cycles;
+  - `MAP_PORT` (default `8090`): the map's port on this machine, if 8090 is taken by another app;
+  - `LISTEN_ADDRESS` (default `127.0.0.1`): see below.
+- **ThingsBoard by service name.** Inside the compose network ThingsBoard is `http://thingsboard:8080`, not
+  `localhost`, so `watch` is given `ANIMALCENTRAL_THINGSBOARD_URL`, which overrides the team file's `url`. Keep `url`
+  as seen from your own machine for `push` runs there. If ThingsBoard runs elsewhere, set
+  `ANIMALCENTRAL_THINGSBOARD_URL` in `.env` to its address.
+- **Other machines on your network.** The map (8090), the tiles (3000) and ThingsBoard (8080) listen on this machine
+  only. Set `LISTEN_ADDRESS=0.0.0.0` to open them to your network, for example on a Pi you browse from a laptop or
+  phone. There is no login on the map or the tiles, so only do this on a network you trust. The database (5433) stays
+  local either way.
+- **Stopping.** `docker compose stop` gives `watch` up to 5 minutes to finish the cycle in progress (a tile refresh
+  takes about 2), as Ctrl-C does.
+- **Demo, without vendor accounts:** `TEAMS_DIR=./demo docker compose --profile app run --rm watch watch
+  /teams/team.toml --replay /teams --once`.
+
 ## Running it on a Raspberry Pi
 
 Every container in `docker-compose.yml` runs on arm64 (64-bit Raspberry Pi OS): Martin, ThingsBoard
 (`thingsboard/tb-node`) and its Postgres as they are, and the database once `.env` on the Pi has
 `POSTGIS_IMAGE=imresamu/postgis:16-3.4`, the multi-arch build of `postgis/postgis` (which is amd64 only). The test
-suite passes against that image. animalcentral itself is Python and runs with `uv` as on any machine.
+suite passes against that image. animalcentral's own image builds from `python:3.12-slim` for arm64 as well, so
+`docker compose --profile app up -d --build` on the Pi runs the whole stack (Running it in Docker); add
+`LISTEN_ADDRESS=0.0.0.0` to `.env` to reach it from your other devices.
 
 - **Memory (an estimate, not yet measured on a Pi).** The pilot database holds 18.7M fixes and its tile refresh is
   the heavy part; ThingsBoard is a JVM and wants 1 to 1.5 GB. A Pi 5 with 8 GB should run both; with 4 GB, expect to

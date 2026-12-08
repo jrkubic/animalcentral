@@ -17,11 +17,12 @@ services:
       test: ["CMD-SHELL", "pg_isready -U animalcentral"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
   martin:
     image: ghcr.io/maplibre/martin:v0.13.0
     command: ["--config", "/config/martin.yaml"]
     volumes: ["./martin:/config:ro"]
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:3000:3000"]  # the map page fetches tiles from <its own host>:3000
     depends_on:
       db: { condition: service_healthy }
     restart: unless-stopped
@@ -40,6 +41,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U postgres -d thingsboard"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
   thingsboard:
     profiles: [thingsboard]
     image: thingsboard/tb-node:4.4.1
@@ -47,10 +49,42 @@ services:
       TB_SERVICE_ID: tb-ce-node
       SPRING_DATASOURCE_URL: jdbc:postgresql://tb-db:5432/thingsboard
       SPRING_DATASOURCE_PASSWORD: postgres
-    ports: ["127.0.0.1:8080:8080"]  # web UI, REST API and the HTTP device API
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:8080:8080"]  # web UI, REST API and the HTTP device API
     depends_on:
       tb-db: { condition: service_healthy }
     restart: unless-stopped
+  # animalcentral itself (Dockerfile), opt-in: `docker compose --profile app up -d --build` (README, Running it in
+  # Docker). Both services use one image; `docker compose run --rm map init-db` runs any other command in it.
+  map:
+    profiles: [app]
+    build: .
+    image: animalcentral
+    command: ["serve", "--host", "0.0.0.0", "--port", "8090"]
+    environment:
+      DATABASE_URL: postgresql://animalcentral:animalcentral@db:5432/animalcentral
+    ports: ["${LISTEN_ADDRESS:-127.0.0.1}:${MAP_PORT:-8090}:8090"]  # MAP_PORT if 8090 is taken on this machine
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+  # The watch loop over one team file: TEAMS_DIR (default ./teams) is mounted read-only at /teams, TEAM_FILE names
+  # the file in it. Vendor and ThingsBoard credentials come from .env, as named in the team file. ThingsBoard is
+  # reached by its service name here, whatever url the team file gives for runs on the host.
+  watch:
+    profiles: [app]
+    build: .
+    image: animalcentral
+    command: ["watch", "/teams/${TEAM_FILE:-team.toml}", "--every", "${WATCH_EVERY:-15m}"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://animalcentral:animalcentral@db:5432/animalcentral
+      ANIMALCENTRAL_THINGSBOARD_URL: ${ANIMALCENTRAL_THINGSBOARD_URL:-http://thingsboard:8080}
+    volumes: ["${TEAMS_DIR:-./teams}:/teams:ro"]
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+    stop_grace_period: 5m  # `docker compose stop` lets the cycle in progress finish (a tile refresh takes ~2 min)
 volumes:
   pgdata: {}
   tbdata: {}

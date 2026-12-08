@@ -469,3 +469,22 @@ def test_runs_a_crashed_watch_left_running_are_closed_once_they_are_stale(db, te
                                                                                       "import")}
     assert rows == {"feed:argos": ("failed", "interrupted (connection lost)"), "feed:kineis": ("running", None),
                     "import": ("running", None)}  # another watch may still be pulling; import is not watch's
+
+
+def test_sigterm_stops_watch_after_the_cycle_like_ctrl_c(team, tmp_path, monkeypatch):
+    """`docker stop` sends SIGTERM: the cycle in progress finishes and the loop stops, as with a first Ctrl-C."""
+    import signal
+    path = tmp_path / "team.toml"
+    path.write_text(TEAM, encoding="utf-8")
+    seen = {}
+
+    def fake_watch(connect, team_file, *, stop, **kw):
+        signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)  # what the OS would do on `docker stop`
+        seen["stopped"] = stop.is_set()
+        return False
+    before = signal.getsignal(signal.SIGTERM)
+    monkeypatch.setattr(watch, "watch", fake_watch)
+    out = runner.invoke(cli.app, ["watch", str(path), "--once"])
+    assert out.exit_code == 0, out.output
+    assert seen == {"stopped": True} and "stopping after this cycle" in out.output
+    assert signal.getsignal(signal.SIGTERM) is before  # handlers restored afterwards

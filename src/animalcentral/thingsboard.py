@@ -46,6 +46,7 @@ from animalcentral.ops import get_cursor, set_cursor
 from animalcentral.team import VENDORS, Deployment, Team, iso_z
 
 log = logging.getLogger(__name__)
+URL_ENV = "ANIMALCENTRAL_THINGSBOARD_URL"  # overrides [thingsboard] url when set (see Client)
 DEVICE_TYPE = "animal-tag"
 MARK = "animalcentral"  # the additionalInfo key and the alarm details' `source` that tell our devices and alarms apart
 SEVERITY = {"critical": "CRITICAL", "warning": "WARNING", "info": "INDETERMINATE"}
@@ -142,7 +143,9 @@ class Client:
 
     def __init__(self, settings: dict[str, Any], env: dict[str, str] | None = None, http: Http | None = None):
         env = os.environ if env is None else env
-        self.url = settings["url"]
+        # The team file's url is ThingsBoard as seen from where you run animalcentral; a container running `watch`
+        # next to ThingsBoard reaches it by service name instead (docker-compose.yml sets this for the watch service).
+        self.url = (env.get(URL_ENV) or settings["url"]).rstrip("/")
         self.secrets = Secrets()
         # no redirects: the API key and session token travel in X-Authorization, which httpx would carry to another host
         self.http = http or Http(retries=2, timeout=30, follow_redirects=False)

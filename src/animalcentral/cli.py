@@ -29,6 +29,7 @@ app = typer.Typer(help="animalcentral: one catalog and map for animal tracking d
 SOURCES = ("atn", "obis_otn", "movebank")
 CONNECTORS = {"atn": atn, "obis_otn": obis, "movebank": movebank}
 SKIP_DETAILS_SHOWN = 10
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)  # both stop `watch` after the cycle in progress
 
 
 def _sources(name: str) -> tuple[str, ...]:
@@ -298,9 +299,10 @@ def watch(
         stop.set()
         typer.echo("stopping after this cycle (Ctrl-C again to stop now)", err=True)
 
-    # signal handlers can only be set from the main thread (not, for instance, from a test runner's worker)
+    # signal handlers can only be set from the main thread (not, for instance, from a test runner's worker). SIGTERM
+    # (`docker stop`, systemd) is handled like Ctrl-C: the cycle in progress finishes, so its runs are not cut short.
     main = threading.current_thread() is threading.main_thread()
-    previous = signal.signal(signal.SIGINT, on_interrupt) if main else None
+    previous = {sig: signal.signal(sig, on_interrupt) for sig in STOP_SIGNALS} if main else {}
     try:
         failed = watch_loop.watch(connect, team_file, every=period, once=once, tiles_every=tiles_period,
                                   replay=replay, stop=stop, echo=typer.echo)
@@ -308,8 +310,8 @@ def watch(
         typer.echo("stopped", err=True)
         raise typer.Exit(130)
     finally:
-        if previous is not None:
-            signal.signal(signal.SIGINT, previous)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
     if failed:
         raise typer.Exit(1)
 
@@ -431,7 +433,7 @@ def report() -> None:
 
 
 @app.command()
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(host: str = "127.0.0.1", port: int = 8090) -> None:
     """Run the API and map page."""
     import uvicorn
 
