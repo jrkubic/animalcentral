@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from animalcentral.alerts import Fix, episodes, haversine_m, move_m
+from animalcentral.alerts import Fix, episodes, find_clusters, haversine_m, message, move_m
 from animalcentral.team import AlertRule, Deployment
 
 UTC = timezone.utc
@@ -17,6 +17,7 @@ SILENCE = AlertRule("quiet", "silence", "quiet", "warning", hours=48)
 ENTER = AlertRule("wea", "geofence", "wea", "warning", on="enter", area_wkt="POLYGON((0 0,1 0,1 1,0 0))")
 EXIT = AlertRule("home", "geofence", "home", "warning", on="exit", area_wkt="POLYGON((0 0,1 0,1 1,0 0))")
 STILL = AlertRule("still", "stationary", "still", "critical", radius_m=200, hours=72)
+SITES = AlertRule("sites", "cluster", "sites", "info", radius_m=200, window_hours=72, min_fixes=2)
 
 
 def fix(hours, east_m=0.0, inside=False, flagged=False, n=None):
@@ -207,3 +208,85 @@ def test_battery_threshold_is_exclusive_and_one_reading_can_be_enough():
 
 def test_tags_without_voltages_never_open_a_battery_alert():
     assert episodes(LOW, OPEN_DEP, [fix(h) for h in range(10)], LATER) == []
+
+
+# --- cluster -------------------------------------------------------------------------------------------------------
+
+def gps(hours, east_m=0.0, flagged=False, sensor="gps"):
+    lon, lat = move_m(LON, LAT, east_m, 0)
+    return Fix(f"g{hours:g}", T0 + hours * H, lon, lat, flagged=flagged, sensor=sensor)
+
+
+def rule(**kw):
+    return AlertRule("sites", "cluster", "sites", "info", **{"radius_m": 200, "window_hours": 72, "min_fixes": 2, **kw})
+
+
+def test_a_short_stay_between_moves_is_a_cluster():
+    # 20-minute fixes: travelling 5 km apart, then three fixes at one place (a kill eaten in 40 minutes)
+    track = [gps(0, 0), gps(1, 5000), gps(2, 10000), gps(2 + 1 / 3, 10050), gps(2 + 2 / 3, 10000), gps(3, 15000)]
+    (site,) = episodes(SITES, DEP, track, LATER)
+    assert spans([site]) == [(2, pytest.approx(2 + 2 / 3 + 72), "no return within 72 h")]
+    assert site.details == {"radius_m": 200, "window_hours": 72, "fixes": 3, "visits": 1, "hours": 0.67,
+                            "last_fix": "2024-08-01T02:40:00Z", "confirmed_at": "2024-08-01T02:20:00Z"}
+    assert message(SITES, DEP, site) == "LH-01: a cluster of 3 fixes within 200 m, 0.67 h on site over 1 visit"
+
+
+def test_the_position_is_the_centroid_kept_with_the_first_fix():
+    (site,) = episodes(SITES, DEP, [gps(0, 0), gps(1, 100)], LATER)
+    assert site.fix.uid == "g0" and site.fix.ts == T0
+    assert (site.fix.lon, site.fix.lat) == pytest.approx(move_m(LON, LAT, 50, 0))
+
+
+def test_a_return_within_the_window_is_another_visit_and_time_away_is_not_on_site():
+    # a carcass: half an hour there, a day away 50 km off, half an hour back
+    track = [gps(0), gps(0.5), gps(10, 50000), gps(20, 50000), gps(30, 20), gps(30.5)]
+    (site, away) = episodes(SITES, DEP, track, LATER)
+    assert (site.details["fixes"], site.details["visits"], site.details["hours"]) == (4, 2, 1.0)
+    assert spans([site]) == [(0, 102.5, "no return within 72 h")]
+    assert away.fix.uid == "g10"  # the two fixes 50 km off are a cluster too
+    # away longer than the window: the return is a new cluster
+    found = episodes(rule(window_hours=8), DEP, track, LATER)
+    assert [(e.fix.uid, e.details["fixes"]) for e in found] == [("g0", 2), ("g30", 2)]
+
+
+def test_a_cluster_stays_open_until_the_window_has_passed():
+    track = [gps(0), gps(1)]
+    assert spans(episodes(SITES, OPEN_DEP, track, T0 + 73 * H)) == [(0, None, None)]
+    assert spans(episodes(SITES, OPEN_DEP, track, T0 + 73 * H + timedelta(seconds=1))) == [
+        (0, 73, "no return within 72 h")]
+
+
+def test_a_cluster_live_when_the_deployment_ends_is_closed_by_the_end():
+    track = [gps(28 * 24), gps(28 * 24 + 1)]  # DEP ends at 29 days, before the window runs out
+    assert spans(episodes(SITES, DEP, track, LATER)) == [(28 * 24, 29 * 24, "deployment ended")]
+
+
+def test_single_fixes_are_not_clusters_and_min_fixes_and_min_hours_raise_the_bar():
+    assert episodes(SITES, DEP, [gps(0, 0), gps(1, 5000), gps(2, 10000)], LATER) == []
+    pair = [gps(0), gps(0.5)]
+    assert len(episodes(SITES, DEP, pair, LATER)) == 1
+    assert episodes(rule(min_fixes=3), DEP, pair, LATER) == []
+    rest = [gps(0), gps(0.5), gps(1), gps(1.5)]
+    (site,) = episodes(rule(min_hours=1), DEP, rest, LATER)
+    assert site.details["confirmed_at"] == "2024-08-01T01:00:00Z"  # the fix at which it had an hour on site
+    assert episodes(rule(min_hours=2), DEP, rest, LATER) == []
+
+
+def test_clusters_use_unflagged_gps_fixes_only():
+    assert episodes(SITES, DEP, [gps(0, sensor="argos"), gps(1, sensor="argos")], LATER) == []
+    assert episodes(SITES, DEP, [gps(0), gps(1, flagged=True)], LATER) == []
+
+
+def test_a_fix_joins_the_nearest_live_cluster():
+    # two sites 300 m apart; a fix 120 m from the second and 180 m from the first joins the second
+    track = [gps(0, 0), gps(1, 0), gps(2, 300), gps(3, 300), gps(4, 180)]
+    clusters = find_clusters(track, 200, timedelta(hours=72))
+    assert [[f.uid for f in c.fixes] for c in clusters] == [["g0", "g1"], ["g2", "g3", "g4"]]
+    assert [c.visits for c in clusters] == [1, 1]
+
+
+def test_later_fixes_never_change_earlier_clusters():
+    track = [gps(0), gps(1), gps(5, 5000), gps(6, 120), gps(7, 5000)]
+    before = find_clusters(track[:2], 200, timedelta(hours=72))
+    after = find_clusters(track, 200, timedelta(hours=72))
+    assert [f.uid for f in after[0].fixes[:2]] == [f.uid for f in before[0].fixes]

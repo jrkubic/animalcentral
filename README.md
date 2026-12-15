@@ -41,7 +41,9 @@ A 2½-minute captioned walkthrough with the synthetic demo team: [docs/media/ani
     protected area;
   - **stationary:** an animal stays within a small radius for days (possible mortality or a shed tag);
   - **battery:** a collar's battery is running down (Lotek, which reports a voltage), so you can act while it still
-    reports.
+    reports;
+  - **cluster:** GPS fixes gather at one place, even for under an hour or across trips away and back: the kills, dens,
+    beds and carcasses a field crew visits.
 
   Each alert is a ring on the map and a JSON POST to your webhook. (Alerts.)
 - **Day-to-day operations.** `push thingsboard` turns each deployment into a ThingsBoard device, each fix into
@@ -194,6 +196,14 @@ kind = "battery"                     # the tag's main battery under below_v for 
 below_v = 3.4
 readings = 3                         # optional (the default); closes after as many good readings in a row
 
+[[alert]]
+kind = "cluster"                     # GPS fixes gathering within radius_m of a moving centre; see Clusters below
+radius_m = 200
+window_hours = 72                    # a return within this long is another visit; closes this long after the last
+min_fixes = 2                        # optional (the default)
+min_hours = 1                        # optional: time on site before it counts (default: none)
+severity = "info"
+
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
 map_url = "http://localhost:8090/"             # the map link in each notification (this is the default)
@@ -206,20 +216,30 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
 ```
 
 - **Episodes.** An alert opens and may close. Each is computed from the deployment's own fixes inside its window,
-  so recomputing gives the same alerts, and alerts whose data or rule changed are replaced. Geofence and stationary
-  rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
+  so recomputing gives the same alerts, and alerts whose data or rule changed are replaced. Geofence, stationary and
+  cluster rules ignore QC-flagged fixes. Silence counts them: a class B fix is a poor position, but it shows the tag
   transmits. A tag that never reported is silent from its `deploy_on`. A fix on the edge of an area is inside. An
   alert still open when its deployment ends is closed then.
 - **Battery** reads the voltage that comes with each fix: today that is Lotek's `Main [V]` (files and the Web
   Service), so the rule never opens for other vendors' tags. Wildlife Computers' `-Status.csv` files and Argos sensor
   data may carry voltages too; neither is read yet. Several readings in a row are needed because one reading can dip
   in the cold. Files imported before this rule existed carry no voltage: import them again.
+- **Clusters** follow GPSeqClus (Clapp et al. 2021,
+  [doi:10.1111/2041-210X.13572](https://doi.org/10.1111/2041-210X.13572)), so its settings carry over. In time order,
+  a fix joins the nearest cluster whose centre is within `radius_m` and whose last fix is at most `window_hours` old,
+  else it starts one; the centre moves with each fix. Time on site adds
+  up the intervals between consecutive fixes in the cluster, so time away is not counted; a return is another visit.
+  An alert opens at the cluster's first fix once it has `min_fixes` fixes and `min_hours` on site; its position is
+  the centre, and its details give fixes, visits and hours. GPS fixes only: Argos error is larger than any useful
+  radius. One fix every few hours makes `min_fixes = 2` a long stay; one every 20 minutes, a short one. A place the
+  animal only passes through twice is a cluster with no time on site, as in GPSeqClus; `min_hours` leaves those out.
 - **Notifications** go out only from live runs: every `watch` cycle (an `alerts` step after QC) and
   `alerts --notify`. Other runs record what they find as dealt with, and a rule's first evaluation (a new rule, or
   one whose settings changed) is silent, so a team's history never fires. A plain `alerts` while `watch` runs
   therefore takes the changes it finds away from `watch`.
 - **The webhook** gets one JSON POST per opening or closing: `transition`, `kind`, `rule`, `severity`, `animal`,
-  `species`, `tag`, `vendor`, `opened_at`, `closed_at`, `position` (the fix that opened it), `message` and `url`
+  `species`, `tag`, `vendor`, `opened_at`, `closed_at`, `position` (the fix that opened it; for a cluster, its
+  centre), `message` and `url`
   (`<map_url>#alert=<id>`, which opens the alert on the map). `id` is unique per transition, so a receiver can drop
   a repeat. A failed POST leaves the transition and those after it for the next cycle, sent in order. The cycle's
   `alerts` step fails (exit status 1 with `--once`). Errors name the webhook's host only.

@@ -39,8 +39,10 @@ ALERT_SETTINGS = {
     "geofence": {"area": True, "on": True, "area_name": False},
     "stationary": {"radius_m": True, "hours": True},
     "battery": {"below_v": True, "readings": False},
+    "cluster": {"radius_m": True, "window_hours": True, "min_fixes": False, "min_hours": False},
 }
 BATTERY_READINGS = 3  # low readings in a row before a battery alert opens (and good ones before it closes)
+CLUSTER_MIN_FIXES = 2  # fixes before a cluster counts: one fix is a position, two at one place are a stay
 ALERT_COMMON = ("kind", "id", "name", "severity", "animals", "species")
 NOTIFY_SETTINGS = ("webhook_url", "webhook_url_env", "map_url")
 THINGSBOARD_SETTINGS = ("url", "api_key_env", "username_env", "password_env", "prune_after_days", "device_limit")
@@ -78,18 +80,21 @@ class Deployment:
 class AlertRule:
     """One [[alert]] table. Kind-specific settings are None for the other kinds."""
     id: str  # the table's id, else "<kind>-<n>" (n: its place among the [[alert]] tables, from 1)
-    kind: str  # silence | geofence | stationary
+    kind: str  # silence | geofence | stationary | battery | cluster
     name: str
     severity: str  # info | warning | critical
     animals: tuple[str, ...] = ()  # only these animals, or
     species: tuple[str, ...] = ()  # only these species; neither: every deployment
     hours: float | None = None  # silence, stationary
-    radius_m: float | None = None  # stationary
+    radius_m: float | None = None  # stationary, cluster
     on: str | None = None  # geofence: enter | exit
     area_wkt: str | None = None  # geofence: POLYGON or MULTIPOLYGON, lon/lat
     area_name: str | None = None
     below_v: float | None = None  # battery: the main battery voltage an alert opens under
     readings: int | None = None  # battery: readings in a row (BATTERY_READINGS by default)
+    window_hours: float | None = None  # cluster: how long the animal can be away and still return to the cluster
+    min_fixes: int | None = None  # cluster: fixes before it counts (CLUSTER_MIN_FIXES by default)
+    min_hours: float | None = None  # cluster: time on site before it counts (none by default)
 
     def applies(self, d: Deployment) -> bool:
         if self.animals:
@@ -102,7 +107,8 @@ class AlertRule:
             "kind": self.kind, "name": self.name, "severity": self.severity, "animals": list(self.animals),
             "species": list(self.species), "hours": self.hours, "radius_m": self.radius_m, "on": self.on,
             "area": self.area_wkt, "area_name": self.area_name, "below_v": self.below_v,
-            "readings": self.readings}.items() if v not in (None, [])}
+            "readings": self.readings, "window_hours": self.window_hours, "min_fixes": self.min_fixes,
+            "min_hours": self.min_hours}.items() if v not in (None, [])}
 
 
 @dataclass
@@ -362,6 +368,13 @@ def _positive(table: dict, name: str, where: str) -> float:
     return float(value)
 
 
+def _whole(table: dict, name: str, where: str, default: int, least: int) -> int:
+    value = table.get(name, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < least:
+        raise TeamError(f"{where}: {name} must be a whole number of {least} or more, got {value!r}")
+    return value
+
+
 def _names(table: dict, name: str, where: str, known: set[str], what: str) -> tuple[str, ...]:
     value = table.get(name, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
@@ -399,13 +412,13 @@ def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> Ale
         raise TeamError(f"{where}: give animals or species, not both")
     animals = _names(table, "animals", where, {d.animal for d in deployments}, "an animal")
     species = _names(table, "species", where, {d.species for d in deployments}, "the species of an animal")
-    rule: dict[str, Any] = {name: _positive(table, name, where) for name in ("hours", "radius_m", "below_v")
-                            if name in settings}
+    rule: dict[str, Any] = {name: _positive(table, name, where)
+                            for name in ("hours", "radius_m", "below_v", "window_hours", "min_hours")
+                            if settings.get(name) or name in table}
     if kind == "battery":
-        readings = table.get("readings", BATTERY_READINGS)
-        if isinstance(readings, bool) or not isinstance(readings, int) or readings < 1:
-            raise TeamError(f"{where}: readings must be a whole number of 1 or more, got {readings!r}")
-        rule["readings"] = readings
+        rule["readings"] = _whole(table, "readings", where, BATTERY_READINGS, 1)
+    if kind == "cluster":
+        rule["min_fixes"] = _whole(table, "min_fixes", where, CLUSTER_MIN_FIXES, 2)
     if kind == "geofence":
         if table["on"] not in ("enter", "exit"):
             raise TeamError(f'{where}: on must be "enter" or "exit", got {table["on"]!r}')
