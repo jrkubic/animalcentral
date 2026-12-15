@@ -40,7 +40,7 @@ create table if not exists ops.speed_limit (
 create table if not exists ops.alert_rule (
   study_uid text not null,                 -- team:<study id>
   rule_id text not null,
-  kind text not null,                      -- silence | geofence | stationary
+  kind text not null,                      -- silence | geofence | stationary | battery | cluster
   name text not null,
   severity text not null,                  -- info | warning | critical
   settings jsonb not null,                 -- the rule as the team file states it; a change re-evaluates it silently

@@ -243,6 +243,17 @@ def test_alert_rules_and_notify_are_read(tmp_path):
                            "map_url": "http://maps.example.org/ac/"}
 
 
+def test_a_cluster_rule_is_read_with_its_defaults(tmp_path):
+    text = GOOD + '\n[[alert]]\nkind = "cluster"\nradius_m = 200\nwindow_hours = 72\n'
+    (rule,) = load_team(write(tmp_path, text)).alerts
+    assert (rule.radius_m, rule.window_hours, rule.min_fixes, rule.min_hours) == (200.0, 72.0, 2, None)
+    text += "min_fixes = 3\nmin_hours = 1.5\n"
+    (rule,) = load_team(write(tmp_path, text)).alerts
+    assert (rule.min_fixes, rule.min_hours) == (3, 1.5)
+    assert rule.settings() == {"kind": "cluster", "name": "cluster-1", "severity": "warning", "radius_m": 200.0,
+                               "window_hours": 72.0, "min_fixes": 3, "min_hours": 1.5}
+
+
 def test_no_alerts_and_no_notify_is_fine(tmp_path):
     team = load_team(write(tmp_path, GOOD))
     assert team.alerts == [] and team.notify == {}
@@ -290,7 +301,11 @@ def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
 
 
 @pytest.mark.parametrize("rule, message", [
-    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery)"),
+    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery, cluster)"),
+    ('kind = "cluster"\nradius_m = 200', "alert 1 (cluster-1): missing window_hours"),
+    ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_fixes = 1', "min_fixes must be a whole number of 2"),
+    ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_hours = 0', "min_hours must be a number above 0"),
+    ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nhours = 3', "unknown setting hours (a cluster rule"),
     ('hours = 48', "alert 1: missing kind"),
     ('kind = "silence"', "alert 1 (silence-1): missing hours"),
     ('kind = "silence"\nhours = 0', "alert 1 (silence-1): hours must be a number above 0"),
