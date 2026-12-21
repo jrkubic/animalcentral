@@ -20,11 +20,11 @@ A 2½-minute captioned walkthrough with the synthetic demo team: [docs/media/ani
   heatmap shows where tracking has happened. "Download CSV for this view" exports exactly what you are looking at,
   with each row's licence and citation; studies with custom licence terms are left out unless you ask for them.
   (Run it, What is loaded.)
-- **Your own tags are spread across four vendor portals.** Wildlife Computers, Lotek, Argos (CLS) and Kinéis each
-  have their own portal and file format. One team file lists your deployments, and `import` reads every vendor's
-  files into one study. Each fix is matched to the animal its tag was on at that time; a fix outside every deployment
-  is kept and reported, not lost. Importing a file twice changes nothing. Your tags stay private on your machine and
-  draw in magenta over the public data. (Import your own tags.)
+- **Your own tags are spread across five vendor portals.** Wildlife Computers, Lotek, Argos (CLS), Kinéis and
+  Vectronic each have their own portal and file format. One team file lists your deployments, and `import` reads
+  every vendor's files into one study. Each fix is matched to the animal its tag was on at that time; a fix outside
+  every deployment is kept and reported, not lost. Importing a file twice changes nothing. Your tags stay private on
+  your machine and draw in magenta over the public data. (Import your own tags.)
 - **Downloading new fixes by hand.** `watch` pulls each vendor's API on a schedule (every 15 minutes by default)
   through the same path as a file import, so new fixes reach the map on their own. (Live feeds. The vendor clients
   follow each vendor's documentation but haven't yet been run against a live account.)
@@ -40,8 +40,8 @@ A 2½-minute captioned walkthrough with the synthetic demo team: [docs/media/ani
   - **geofence:** an animal enters or leaves an area, such as a wind energy lease, shipping lane, fisheries closure or
     protected area;
   - **stationary:** an animal stays within a small radius for days (possible mortality or a shed tag);
-  - **battery:** a collar's battery is running down (Lotek, which reports a voltage), so you can act while it still
-    reports;
+  - **battery:** a collar's battery is running down (Lotek and Vectronic, which report a voltage), so you can act
+    while it still reports;
   - **cluster:** GPS fixes gather at one place, even for under an hour or across trips away and back: the kills, dens,
     beds and carcasses a field crew visits.
 
@@ -102,8 +102,9 @@ license = "CC-BY-4.0"
 redistributable = true               # include it in the CSV export (the default)
 
 [[deployment]]
-tag = "235617"                       # WC Ptt (or DeployID), Lotek Device ID, Argos platform id, Kinéis deviceRef
-vendor = "wildlife_computers"        # wildlife_computers | lotek | argos | kineis
+tag = "235617"                       # WC Ptt (or DeployID), Lotek Device ID, Argos platform id, Kinéis deviceRef,
+                                     # Vectronic CollarID
+vendor = "wildlife_computers"        # wildlife_computers | lotek | argos | kineis | vectronic
 animal = "LH-01"
 species = "Caretta caretta"
 deploy_on = 2024-06-01T14:00:00Z
@@ -111,8 +112,10 @@ deploy_off = 2024-11-30T00:00:00Z    # optional
 ```
 
 - **Formats:** Wildlife Computers portal `*-Locations.csv` (or the portal zip), the Lotek Web Service CSV, ArgosWS
-  `getCsv` and DIAG text, and a saved Kinéis `/retrieve-bulk` JSON response. The vendor is detected from the headers;
-  pass `--vendor` when it cannot be. Details and sources: `docs/vendor-formats.md`.
+  `getCsv` and DIAG text, a saved Kinéis `/retrieve-bulk` JSON response, and the Vectronic GPS Plus X position CSV
+  (exported with its header). The vendor is detected from the headers; pass `--vendor` when it cannot be. Lotek and
+  Vectronic files carry dates in the exporting computer's format: when no day above 12 shows whether the day or the
+  month comes first, pass `--date-order dmy` or `mdy`. Details and sources: `docs/vendor-formats.md`.
 - **Your tags are private:** their study has access "Your tags (private)", they draw in magenta under the "Your tags"
   source, and they stay on the machine that imported them (there is no login; see the phase 2 design, §9).
 - **Fixes outside every deployment** are kept and listed as mapping errors (`animalcentral report`). Add or widen a
@@ -144,7 +147,14 @@ program = 1234
 [feeds.kineis]                       # Kinéis (CLS) telemetry API login
 username_env = "KINEIS_USER"
 password_env = "KINEIS_PASSWORD"
+
+[feeds.vectronic]                    # Vectronic: a folder of the collars' .keyx key files (or one file)
+keys_env = "VECTRONIC_KEYS"
 ```
+
+Vectronic has no login: each collar has its own key, in the `Collar<ID>_Registration.keyx` file that came with it.
+Put the files in one folder and set `VECTRONIC_KEYS` to its path. In Docker, put them in `teams/keys/` and set
+`VECTRONIC_KEYS=/teams/keys`, since `teams/` is mounted at `/teams`.
 
 ```
 uv run --env-file .env animalcentral watch teams/my-project.toml            # every 15 min; Ctrl-C stops after the cycle
@@ -163,8 +173,9 @@ uv run animalcentral watch demo/team.toml --replay demo/ --once            # the
   (`feed:<vendor>`); warnings (an Argos pull cut to 20 days, a fix dated in the future) are logged at WARNING.
 - **A database restart** is reported in one line and the cycle counts as failed; the next cycle connects again.
 - **Secrets** are read from the environment only, and are masked in every error message and run record.
-- **Unverified:** no client has been run against a live vendor account yet. Each follows the vendor's documentation
-  and open-source clients (`docs/vendor-formats.md`, "What our client sends"). ArgosWS keeps only 20 days of data;
+- **Unverified:** no client has been run against a team's live vendor account yet. Each follows the vendor's
+  documentation and open-source clients (`docs/vendor-formats.md`, "What our client sends"); the Vectronic client
+  has also been run against Vectronic's public demo collar. ArgosWS keeps only 20 days of data;
   older Argos data needs a file import.
 
 ## Alerts

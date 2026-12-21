@@ -23,7 +23,7 @@ from animalcentral.ops import Skips, finish_run, recent_runs, start_run
 from animalcentral.qc import run_qc
 from animalcentral.team import VENDORS, TeamError, load_team
 from animalcentral.team_import import FileResult, import_team
-from animalcentral.vendors.lotek import DATE_ORDERS
+from animalcentral.vendors.common import DATE_ORDERS
 
 app = typer.Typer(help="animalcentral: one catalog and map for animal tracking data.", no_args_is_help=True)
 SOURCES = ("atn", "obis_otn", "movebank")
@@ -221,11 +221,13 @@ def import_cmd(
                                        "team file only."),
     vendor: str | None = typer.Option(None, "--vendor", help=f"Read every file as this vendor's format when the "
                                       f"headers are ambiguous: {' | '.join(VENDORS)}."),
-    date_order: str | None = typer.Option(None, "--date-order", help="dmy | mdy: the order of Lotek slash dates "
-                                          "when no day above 12 shows it (such files are rejected otherwise)."),
+    date_order: str | None = typer.Option(None, "--date-order", help="dmy | mdy: the order of Lotek and Vectronic "
+                                          "slash dates when no day above 12 shows it (such files are rejected "
+                                          "otherwise)."),
     then_map: bool = typer.Option(True, "--map/--no-map", help="Map the team source and run its QC afterwards."),
 ) -> None:
-    """Import a team's own tags: its study, deployments and vendor files (Wildlife Computers, Lotek, Argos, Kinéis)."""
+    """Import a team's own tags: its study, deployments and vendor files (Wildlife Computers, Lotek, Argos, Kinéis,
+    Vectronic)."""
     if vendor is not None and vendor not in VENDORS:
         raise typer.BadParameter(f"vendor must be one of {', '.join(VENDORS)}", param_hint="--vendor")
     if date_order is not None and date_order not in DATE_ORDERS:

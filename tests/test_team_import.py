@@ -54,18 +54,26 @@ vendor = "kineis"
 animal = "G1"
 species = "Halichoerus grypus"
 deploy_on = 2025-08-01T00:00:00Z
+
+[[deployment]]
+tag = "47123"
+vendor = "vectronic"
+animal = "W1"
+species = "Canis lupus"
+deploy_on = 2024-03-01T00:00:00Z
 """
 FILES = ["wc-2016-Locations.csv", "wc-2024-1-Locations.csv", "lotek-webservice.csv", "argos-getcsv.csv",
-         "kineis-bulk.json"]
+         "kineis-bulk.json", "vectronic-gpsplusx.csv"]
 # fixes per file, and the two with no deployment: DeployID LH2024_C (WC 2024) and deviceUid 70499 (Kinéis)
 FIXES = {"wc-2016-Locations.csv": 4, "wc-2024-1-Locations.csv": 5, "lotek-webservice.csv": 3, "argos-getcsv.csv": 3,
-         "kineis-bulk.json": 4}
+         "kineis-bulk.json": 4, "vectronic-gpsplusx.csv": 3}
 
 
 @pytest.mark.parametrize("name, vendor", [
     ("wc-2016-Locations.csv", "wildlife_computers"), ("wc-2024-1-Locations.csv", "wildlife_computers"),
     ("lotek-webservice.csv", "lotek"), ("lotek-gmt-lmt.csv", "lotek"), ("lotek-lifecycle.csv", "lotek"),
     ("argos-getcsv.csv", "argos"), ("argos-diag.txt", "argos"), ("kineis-bulk.json", "kineis"),
+    ("vectronic-gpsplusx.csv", "vectronic"), ("vectronic-reduced.csv", "vectronic"),
 ])
 def test_detects_each_vendor_from_headers(name, vendor):
     assert detect(name, team_import.decode((FIXTURES / name).read_bytes())) == vendor
@@ -173,7 +181,8 @@ def test_import_stores_maps_and_qcs_the_team_files(db, run):
     assert sorted(e.split(" has no")[0] for e in errors) == ["ValueError: tag 70499", "ValueError: tag LH2024_C"]
     s = db.execute("select access, taxa, footprint is not null as fp from canonical.study").fetchone()
     assert s == {"access": "private", "fp": True,
-                 "taxa": ["Carcharhinus plumbeus", "Caretta caretta", "Halichoerus grypus", "Pandion haliaetus"]}
+                 "taxa": ["Canis lupus", "Carcharhinus plumbeus", "Caretta caretta", "Halichoerus grypus",
+                          "Pandion haliaetus"]}
     steps = [(r["source"], r["step"], r["status"]) for r in db.execute("select * from ops.ingest_run order by id")]
     assert steps == [("team", "import", "ok"), ("team", "map", "ok"), ("team", "qc", "ok")]
     # scoped QC ran (B and Z classes are flagged) and the tile views were refreshed

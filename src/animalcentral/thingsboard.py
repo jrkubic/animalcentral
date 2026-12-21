@@ -12,8 +12,9 @@ by the next. Every write is idempotent for that reason, and the shared Http clie
   it is the team's own for a deployment the file no longer has (a corrected deploy_on); any other is never touched.
 - Telemetry: each fix is posted through the device HTTP API (POST /api/v1/<token>/telemetry, so the device profile's
   rule chain sees it, as it would a tag's own upload) as latitude, longitude, sensor_type, loc_quality, loc_error_m,
-  qc_flags and battery_v (where the vendor reports it: Lotek) at the fix time. ops.sink_event remembers each fix as
-  posted: a fix is posted again only when it changes (new QC flags, a re-import), one that is gone is deleted from
+  qc_flags and battery_v (where the vendor reports it: Lotek, Vectronic) at the fix time. ops.sink_event remembers
+  each fix as posted: a fix is posted again only when it changes (new QC flags, a re-import), one that is gone is
+  deleted from
   ThingsBoard, and a device made anew (a new or reset ThingsBoard) gets its whole history. ThingsBoard keys
   telemetry by time, so of two fixes of one deployment at the same millisecond (Lotek keeps both) it holds the one
   posted last.
@@ -57,7 +58,7 @@ WARN_AT = 0.9  # of device_limit
 EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # What a fix looks like to ThingsBoard; a change to any of it posts the fix again. The time as epoch seconds, so the
 # digest does not depend on the session's TimeZone or DateStyle.
-VOLTS = "(r.payload #>> '{row,extras,main_v}')::float8"  # the tag's main battery voltage (Lotek), from the raw row
+VOLTS = "(r.payload #>> '{row,extras,main_v}')::float8"  # main battery voltage (Lotek, Vectronic), from the raw row
 DIGEST = ("md5(concat_ws('|', extract(epoch from e.ts), ST_X(e.geom), ST_Y(e.geom), e.sensor_type, e.loc_quality, "
           f"e.loc_error_m, array_to_string(e.qc_flags, ','), {VOLTS}))")
 TO_POST_SQL = f"""

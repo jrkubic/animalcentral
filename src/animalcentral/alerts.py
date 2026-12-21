@@ -49,7 +49,7 @@ class Fix:
     lat: float
     inside: bool = False  # geofence rules: the fix lies in the rule's area (PostGIS decides, see evaluate)
     flagged: bool = False  # carries QC flags: only silence and battery use it (see the module docstring)
-    volts: float | None = None  # the tag's main battery voltage with this fix, where the vendor reports it (Lotek)
+    volts: float | None = None  # the main battery voltage with this fix, where reported (Lotek, Vectronic)
     sensor: str | None = None  # gps | argos | ...: cluster rules use GPS fixes only
 
 
@@ -147,7 +147,8 @@ def _stationary(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime)
 def _battery(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> list[Episode]:
     """The main battery below `below_v` for `readings` readings in a row (one reading can dip in the cold). Opens at
     the first low reading of the run and closes at the first of `readings` good ones in a row. Only fixes that carry
-    a voltage count: Lotek's Main [V]; the other vendors' location data has none, so the rule never opens there."""
+    a voltage count: Lotek's and Vectronic's Main [V]; the other vendors' location data has none, so the rule never
+    opens there."""
     n, found = rule.readings or 1, []
     low: list[Fix] = []
     good: list[Fix] = []

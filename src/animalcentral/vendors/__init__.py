@@ -3,21 +3,24 @@ from __future__ import annotations
 
 from typing import Callable
 
-from animalcentral.vendors import argos, kineis, lotek, wc
+from animalcentral.vendors import argos, kineis, lotek, vectronic, wc
 from animalcentral.vendors.common import Parsed, norm
 
 PARSERS: dict[str, Callable[[str], Parsed]] = {
     "wildlife_computers": wc.parse, "lotek": lotek.parse, "argos": argos.parse, "kineis": kineis.parse,
+    "vectronic": vectronic.parse,
 }
+LOCALE_DATES = {"lotek": lotek.parse, "vectronic": vectronic.parse}  # parsers that take a date order
 # Another id a team file may use for a fix's tag, kept in the fix's extras: a WC DeployID, a Kinéis deviceUid.
 ALIASES = {"wildlife_computers": "deploy_id", "kineis": "device_uid"}
 HEAD_LINES = 50  # headers sit on line 1, or after a short preamble (old WC comma lines, Lotek 'Product ID:' block)
 
 
 def parse(vendor: str, text: str, date_order: str | None = None) -> Parsed:
-    """Parse with the vendor's parser. `date_order` ('dmy' | 'mdy') settles ambiguous Lotek slash dates."""
-    if vendor == "lotek":
-        return lotek.parse(text, date_order=date_order)
+    """Parse with the vendor's parser. `date_order` ('dmy' | 'mdy') settles ambiguous Lotek and Vectronic slash
+    dates."""
+    if vendor in LOCALE_DATES:
+        return LOCALE_DATES[vendor](text, date_order=date_order)
     return PARSERS[vendor](text)
 
 
@@ -41,6 +44,8 @@ def detect(name: str, text: str) -> str | None:
             cells = {norm(c.strip().strip('"')) for c in line.split(delimiter)}
             if wc.is_header(cells):
                 return "wildlife_computers"
+            if vectronic.is_header(cells):
+                return "vectronic"
             if lotek.is_header(cells):
                 return "lotek"
             if argos.is_getcsv_header(cells):

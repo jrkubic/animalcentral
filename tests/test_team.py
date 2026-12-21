@@ -137,6 +137,9 @@ program = 1234
 [feeds.kineis]
 username_env = "KINEIS_USER"
 password_env = "KINEIS_PASSWORD"
+
+[feeds.vectronic]
+keys_env = "VECTRONIC_KEYS"
 """
 
 
@@ -147,6 +150,7 @@ def test_feeds_are_read(tmp_path):
         "lotek": {"username_env": "LOTEK_USER", "password_env": "LOTEK_PASSWORD"},
         "argos": {"username_env": "ARGOS_USER", "password_env": "ARGOS_PASSWORD", "program": "1234"},
         "kineis": {"username_env": "KINEIS_USER", "password_env": "KINEIS_PASSWORD"},
+        "vectronic": {"keys_env": "VECTRONIC_KEYS"},
     }
 
 
@@ -161,6 +165,7 @@ def test_no_feeds_is_fine(tmp_path):
     (('program = 1234', 'program = "12a"'), "[feeds.argos]: program must be a number"),
     (('program = 1234', 'progam = 1234'), "[feeds.argos]: unknown setting progam"),
     (('username_env = "LOTEK_USER"', 'username_env = 7'), "[feeds.lotek]: username_env must be"),
+    (('keys_env = "VECTRONIC_KEYS"', 'keys_env = "C:/collars/keys"'), "[feeds.vectronic]: keys_env must name"),
 ])
 def test_feed_validation_errors_are_clear(tmp_path, change, message):
     with pytest.raises(TeamError) as exc:

@@ -294,7 +294,8 @@ def alert_areas(study: str | None = None, conn=Depends(get_conn)):
 
 
 # Fixes of animals, not acoustic detections or deployment markers. The battery voltage comes with the fix where the
-# vendor reports one (Lotek's Main [V], kept in the raw row's extras), as the battery alert rule reads it.
+# vendor reports one (Lotek's and Vectronic's Main [V], kept in the raw row's extras), as the battery alert rule reads
+# it.
 FIX_KINDS = "e.sensor_type not in ('acoustic', 'deployment')"
 VOLTS = "(r.payload #>> '{row,extras,main_v}')::float8"
 RAW_ROW = "raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id"
