@@ -53,13 +53,13 @@ def dep_uid(team, animal):
     return team_mapper.deployment_uid(team.key(d))
 
 
-def seed(db, team, animal, *points):
+def seed(db, team, animal, *points, sensor="argos"):
     """Canonical rows for the team and fixes (hours from T0, lon, lat) for one animal."""
     m = team_mapper.map_study(team.id, team.study)
     for d in team.deployments:
         m.extend(team_mapper.map_deployment(team.key(d), team.payload(d)))
     m.event += [{"uid": f"team:{animal}:{h}", "deployment_uid": dep_uid(team, animal), "study_uid": f"team:{team.id}",
-                 "ts": T0 + h * H, "geom": f"POINT({lon} {lat})", "sensor_type": "argos", "loc_quality": "2",
+                 "ts": T0 + h * H, "geom": f"POINT({lon} {lat})", "sensor_type": sensor, "loc_quality": "2",
                  "scientific_name": "Caretta caretta", "source": "team", "source_record_id": f"{animal}:{h}"}
                 for h, lon, lat in points]
     write(db, Mapped(**{k: getattr(m, k) for k in ("study", "individual", "tag", "deployment", "event")},
@@ -356,3 +356,20 @@ def test_a_battery_rule_reads_the_voltage_stored_with_each_fix(db, make_team):
     row = stored(db)[0]
     assert row["message"] == "LH-01: tag battery at 3.38 V, under 3.4 V for 3 readings in a row"
     assert row["details"] == {"below_v": 3.4, "readings": 3, "volts": 3.38, "last_volts": 3.35}
+
+
+@pytest.mark.db
+def test_a_cluster_rule_uses_gps_fixes_and_reports_the_centroid(db, make_team):
+    rule = '\n[[alert]]\nid = "sites"\nkind = "cluster"\nradius_m = 200\nwindow_hours = 48\nseverity = "info"\n'
+    team = make_team(rule)
+    seed(db, team, "LH-01", (0, -75.5, 35.5), (1, -75.5, 35.501), (2, -75.6, 35.6), sensor="gps")
+    seed(db, team, "LH-02", (0, -75.5, 35.5), (1, -75.5, 35.501))  # Argos: too coarse to cluster
+    alerts.evaluate(db, team, LATER)
+    (site,) = stored(db)
+    assert (site["rule_id"], site["kind"], site["deployment_uid"], site["event_uid"]) == (
+        "sites", "cluster", dep_uid(team, "LH-01"), "team:LH-01:0")
+    assert (site["lon"], site["lat"]) == pytest.approx((-75.5, 35.5005))
+    assert (hours(site["opened_at"]), hours(site["closed_at"]), site["close_reason"]) == (
+        0, 49, "no return within 48 h")
+    assert site["details"]["fixes"] == 2 and site["details"]["visits"] == 1
+    assert site["message"] == "LH-01: a cluster of 2 fixes within 200 m, 1 h on site over 1 visit"

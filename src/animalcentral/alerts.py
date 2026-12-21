@@ -1,12 +1,12 @@
 """Alerts (design §5): episodes computed from each deployment's history by the team file's [[alert]] rules.
 
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
-deployment window, with fixes after `now` left out, so the same data always gives the same episodes. Geofence and
-stationary rules also leave out QC-flagged fixes, whose positions are not to be trusted; silence and battery count
-them, since a class B fix is a poor position but still proof that the tag transmits (and a voltage reading is a
-voltage reading) (with 40% of turtle Argos fixes flagged B or
-Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily). Team data is small, so this runs
-in Python over every fix each time.
+deployment window, with fixes after `now` left out, so the same data always gives the same episodes. Geofence,
+stationary and cluster rules leave out QC-flagged fixes, whose positions are not to be trusted (cluster rules use GPS
+fixes only: Argos error is larger than any useful cluster); silence and battery count them, since a class B fix is a
+poor position but still proof that the tag transmits (and a voltage reading is a voltage reading) (with 40% of
+turtle Argos fixes flagged B or Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily).
+Team data is small, so this runs in Python over every fix each time.
 
 evaluate() stores the episodes in ops.alert (one row per rule, deployment and opening time), deletes stored ones
 that no longer follow from the data or the team file, and returns the transitions: episodes newly opened, newly
@@ -29,7 +29,7 @@ from psycopg.types.json import Jsonb
 
 from animalcentral.http import Http, HttpError
 from animalcentral.mappers.team import deployment_uid
-from animalcentral.team import AlertRule, Deployment, Team, iso_z
+from animalcentral.team import CLUSTER_MIN_FIXES, AlertRule, Deployment, Team, iso_z
 
 log = logging.getLogger(__name__)
 EARTH_M = 6_371_008.8  # mean Earth radius (IUGG)
@@ -50,6 +50,7 @@ class Fix:
     inside: bool = False  # geofence rules: the fix lies in the rule's area (PostGIS decides, see evaluate)
     flagged: bool = False  # carries QC flags: only silence and battery use it (see the module docstring)
     volts: float | None = None  # the tag's main battery voltage with this fix, where the vendor reports it (Lotek)
+    sensor: str | None = None  # gps | argos | ...: cluster rules use GPS fixes only
 
 
 @dataclass(frozen=True)
@@ -175,8 +176,77 @@ def _battery(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) ->
     return found
 
 
+@dataclass
+class Cluster:
+    fixes: list[Fix]  # in time order
+    lon: float  # the centroid: the mean of its fixes' coordinates
+    lat: float
+    visits: int = 1  # separate stays: runs of the animal's consecutive fixes that fall in this cluster
+    hours: list[float] = field(default_factory=lambda: [0.0])  # time on site as of each of its fixes
+
+    @property
+    def last(self) -> Fix:
+        return self.fixes[-1]
+
+
+def find_clusters(fixes: list[Fix], radius_m: float, window: timedelta) -> list[Cluster]:
+    """Sequential clustering, as in GPSeqClus (Clapp et al. 2021, doi:10.1111/2041-210X.13572). In time order, a fix
+    joins the nearest cluster whose centroid is within radius_m and whose last fix is no more than `window` earlier,
+    else it starts a new cluster; the centroid moves with each fix that joins. Time on site adds up the intervals
+    between consecutive fixes of the animal that both fall in the cluster, so a trip away and back adds a visit, not
+    hours. Every fix lands in exactly one cluster (most hold a single fix; the caller keeps those with enough). A
+    fix's cluster depends only on earlier fixes, so later data never changes what was found before it."""
+    found: list[Cluster] = []
+    live: list[Cluster] = []
+    prev: Cluster | None = None
+    for f in fixes:
+        live = [c for c in live if f.ts - c.last.ts <= window]
+        near = [(haversine_m((c.lon, c.lat), (f.lon, f.lat)), n, c) for n, c in enumerate(live)]
+        near = [x for x in near if x[0] <= radius_m]
+        if near:
+            c = min(near, key=lambda x: x[:2])[2]  # the nearest; the oldest on a tie
+            if c is prev:
+                c.hours.append(c.hours[-1] + (f.ts - c.last.ts) / timedelta(hours=1))
+            else:
+                c.visits += 1
+                c.hours.append(c.hours[-1])
+            c.fixes.append(f)
+            k = len(c.fixes)
+            c.lon, c.lat = c.lon + (f.lon - c.lon) / k, c.lat + (f.lat - c.lat) / k
+        else:
+            c = Cluster([f], f.lon, f.lat)
+            found.append(c)
+            live.append(c)
+        prev = c
+    return found
+
+
+def _cluster(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> list[Episode]:
+    """A cluster of at least min_fixes GPS fixes with at least min_hours on site (find_clusters). The episode opens
+    at the cluster's first fix, is confirmed once it is big enough, and closes window_hours after its last fix if
+    the animal has not come back by now. Its position is the centroid, kept with the first fix's uid and time."""
+    window, found = timedelta(hours=rule.window_hours), []
+    min_fixes, min_hours = rule.min_fixes or CLUSTER_MIN_FIXES, rule.min_hours or 0.0
+    for c in find_clusters([f for f in fixes if f.sensor == "gps"], rule.radius_m, window):
+        k = next((k for k in range(min_fixes - 1, len(c.fixes)) if c.hours[k] >= min_hours), None)
+        if k is None:
+            continue
+        first = c.fixes[0]
+        details = {"radius_m": rule.radius_m, "window_hours": rule.window_hours, "fixes": len(c.fixes),
+                   "visits": c.visits, "hours": round(c.hours[-1], 2), "last_fix": iso_z(c.last.ts),
+                   "confirmed_at": iso_z(c.fixes[k].ts)}
+        at = Fix(first.uid, first.ts, c.lon, c.lat, sensor=first.sensor)
+        end = c.last.ts + window
+        if end < now and (d.deploy_off is None or end < d.deploy_off):
+            found.append(Episode(first.ts, at, end, f"no return within {rule.window_hours:g} h", details))
+        else:  # still live, or the deployment ended first (closed by _ended)
+            found.append(Episode(first.ts, at, details=details))
+    return found
+
+
 RULES: dict[str, Callable[[AlertRule, Deployment, list[Fix], datetime], list[Episode]]] = {
-    "silence": _silence, "geofence": _geofence, "stationary": _stationary, "battery": _battery}
+    "silence": _silence, "geofence": _geofence, "stationary": _stationary, "battery": _battery,
+    "cluster": _cluster}
 # Rules about the tag rather than where the animal is: a QC-flagged position says nothing against them.
 COUNTS_FLAGGED = {"silence", "battery"}
 
@@ -205,7 +275,7 @@ def utcnow() -> datetime:
 # between vertices at the scale of a lease area or a closure, and a team's areas are small enough that great-circle
 # edges would differ by metres. Areas crossing the antimeridian are not supported.
 FIXES_SQL = """
-select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat,
+select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type as sensor,
        cardinality(e.qc_flags) > 0 as flagged, (r.payload #>> '{row,extras,main_v}')::float8 as volts,
        array(select r.rule_id from ops.alert_rule r
              where r.study_uid = e.study_uid and r.area is not null and ST_Covers(r.area, e.geom)) as inside
@@ -236,6 +306,10 @@ def message(rule: AlertRule, d: Deployment, ep: Episode) -> str:
     if rule.kind == "battery":
         return (f"{d.animal}: tag battery at {ep.fix.volts:.2f} V, under {rule.below_v:g} V for {rule.readings} "
                 "readings in a row")
+    if rule.kind == "cluster":
+        n, visits = ep.details["visits"], "visit" if ep.details["visits"] == 1 else "visits"
+        return (f"{d.animal}: a cluster of {ep.details['fixes']} fixes within {rule.radius_m:g} m, "
+                f"{ep.details['hours']:g} h on site over {n} {visits}")
     return (f"{d.animal} has stayed within {rule.radius_m:g} m for {rule.hours:g} h or more (possible mortality or "
             "a shed tag)")
 
@@ -279,8 +353,8 @@ def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
     for rule in team.alerts:
         for d in team.deployments:
             uid = deployment_uid(team.key(d))
-            fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"], r["volts"])
-                     for r in by_dep.get(uid, ())]
+            fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"], r["volts"],
+                         r["sensor"]) for r in by_dep.get(uid, ())]
             for ep in episodes(rule, d, fixes, now):
                 found[(rule.id, uid, ep.opened_at)] = (rule, d, ep)
     return found
