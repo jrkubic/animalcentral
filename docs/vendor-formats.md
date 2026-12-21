@@ -411,6 +411,105 @@ Parser rules:
   history; each window starts a day before its device's entry (else at its `deploy_on`). Devices whose windows start
   the same day share a request, from the earliest start.
 
+## 5. Vectronic
+
+Sources:
+[SPEC3] HTTP Wildlife API OpenAPI spec ("VECTRONIC Wildlife - INVENTA API" 4.0.10), https://api.vectronic-wildlife.com/v3/api-docs ·
+[SPECINV] INVENTA API OpenAPI spec, https://api.inventa.vectronic-wildlife.com/v1/v3/api-docs ·
+[VAPI] https://www.vectronic-aerospace.com/vectronic-api/ ·
+[VUPD3] https://www.vectronic-aerospace.com/http-wildlife-api/ ·
+[MAN] GPS Plus X manual (2019), https://cdn.vectronic-wildlife.com/webpage-content/downloads-wildlife/manuals/software-manuals/GPS-Plus-X-Manual.pdf ·
+[COLLAR] https://github.com/Huh/collar (`R/fetch_vectronics.R`, `inst/extdata/`) ·
+[BCTW] https://github.com/bcgov/bctw-api (`src/apis/vendor/vectronic.ts`, `src/import/vectronic_registration.ts`) ·
+[AKRO] https://github.com/AKROGIS/AnimalMovement (`SqlServer_Parsers/VectronicParsers.cs`) ·
+[MU] https://github.com/MovingUngulate/Collar/blob/master/R/getVec.R ·
+[AGS] an ArcGIS layer of GPS Plus X exports, https://services3.arcgis.com/hG7UfxX49PQ8XkXh/arcgis/rest/services/Steinwildtelemetrie/FeatureServer/layers?f=json ·
+[MBLF] https://www.movebank.org/cms/movebank-content/live-data-feeds ·
+[LIVE] our requests to the HTTP Wildlife API with Vectronic's public demo collar 1000001 and its key from [COLLAR],
+2026-12-21
+
+### GPS Plus X position export (what we parse)
+
+The full layout ([AGS] field names, OBSERVED; [MU] reads the same columns by position):
+
+```
+No,CollarID,UTC_Date,UTC_Time,LMT_Date,LMT_Time,Origin,SCTS_Date,SCTS_Time,ECEF_X [m],ECEF_Y [m],ECEF_Z [m],Latitude [°],Longitude [°],Height [m],DOP,FixType,3D_Error [m],Sats,Sat,C/N,...(12 Sat,C/N pairs)...,Mort. Status,Activity,Main [V],Beacon [V],Temp [°C],Easting,Northing,AnimalID,GroupID
+```
+
+and a reduced one ([COLLAR] `inst/extdata/vectronics.csv`, OBSERVED):
+
+```
+No,CollarID,AnimalID,UTC_Date,UTC_Time,LMT_Date,LMT_Time,Origin,SCTS_Date,SCTS_Time,Latitude,Longitude,Height,DOP,FixType,3D_Error [m],Sats,Mort. Status,Activity,Main [V],Beacon [V],Temp [C]
+```
+
+- **Locale:** the list separator, the decimal mark and the date and time formats follow the exporting machine's
+  Windows settings ([MAN] p.205, VERIFIED). Seen: `M/D/YYYY` with 24-hour times ([COLLAR]) and with `AM`/`PM` ([MU]
+  parses `%m/%d/%Y %I:%M:%S %p`). The parser takes `,` or `;` files, reads decimal commas in `;` files, and decides
+  day-first or month-first per file exactly as for Lotek (dotted `DD.MM.YYYY` dates are day-first; a file with no
+  day above 12 needs `--date-order`). A German-locale file (`;`, `14.03.2024`, `48,51`) is INFERRED, not seen.
+- **Units in names:** `Latitude [°]`, `Temp [°C]` or `Temp [C]`; the degree sign arrives mojibaked in some files
+  ([AGS]). Columns are found by name with the bracketed unit dropped. The `Sat,C/N` pairs repeat (first one wins).
+- **Time:** `UTC_Date` + `UTC_Time` (UTC "without daylight saving"; `LMT` is UTC plus a user-set correction, [MAN]
+  pp.169-170, VERIFIED). We read UTC and ignore LMT. `SCTS` is when the provider received the message.
+- **FixType** (OBSERVED: [AGS], [COLLAR]): `val. GPS-3D`, `GPS-3D`, `GPS-2D`, `No Fix`. The manual spells it
+  `GPS-Val.-3D` (≥5 satellites and DOP < 10, [MAN] p.163). `No Fix` rows have no position and DOP 0; the parser
+  drops them, and 1- and 2-satellite fixes (`GPS-1 Sat`, `GPS-2 Sat`: the API's codes 1 and 2; their CSV spelling is
+  UNVERIFIED).
+- **Header:** exporting it is optional ([MAN] p.167); a file without one is rejected. No preamble is known.
+- Extras: `AnimalID` (`N/A` dropped), `Origin`, `DOP`, `Height`, `Sats` (`0` dropped: satellite-relayed rows say 0),
+  `3D_Error [m]` (`0` dropped), `Mort. Status`, `Activity`, `Main [V]` as `main_v` (the battery alert rule reads it),
+  `Beacon [V]` as `backup_v` (that it is the API's `backupVoltage` is INFERRED), `Temp` as `temp_c`.
+- **Tag:** `CollarID`.
+- Not parsed: GPS Plus X `.TXT`, `.GDF`, `.DBF` and the other export formats ([MAN] p.166), INVENTA's CSV export
+  (user-chosen separator, headers UNVERIFIED), and the mortality, activity and proximity files.
+
+### HTTP Wildlife API (for `watch`)
+
+- `GET https://api.vectronic-wildlife.com/v3/collar/{collarId}/gps?collarkey=<key>` ([VAPI], [SPEC3]); also `/v2`
+  (deprecated in the spec), `.../gps/count`, and `act`, `mit`, `mor`, `prx`, `sep`, `trap`, `vit`. Filters
+  `afterScts`, `beforeScts`, `afterAcquisition`, `beforeAcquisition` (date-time, "after or equal"), `gt-id`,
+  `onlyValid`. [LIVE]: `2018-07-01T00:00:00` and the same with `Z` are accepted, a bare date is a 400, and
+  `afterScts` with `afterAcquisition` filters on both. No paging: one JSON array.
+- **Auth:** each collar has its own key, sent as `collarkey` in the query ([VAPI], VERIFIED). [LIVE]: another collar's
+  key is a 403 with an empty body; a malformed key a 500. Rate limits are not published (UNVERIFIED).
+- **Key files:** `Collar<ID>_Registration.keyx` ([MAN] p.22), XML: `<collarKey><collar ID="1000001"><comIDList>
+  <comID comType="Iridium">...</comID></comIDList><key>hex</key><collarType>300</collarType></collar></collarKey>`
+  ([COLLAR] `inst/extdata`; [BCTW] and [COLLAR] read `collar@ID` and `key`). Keys of 256 and 512 hex digits are seen.
+- **v3 `gps` fields** ([SPEC3], [LIVE]): `idPosition, idCollar, acquisitionTime, scts, originCode, ecefX/Y/Z,
+  latitude, longitude, height, dop, idFixType, positionError, satCount, ch01SatId ... ch12SatCnr, idMortalityStatus,
+  activity, mainVoltage, backupVoltage, temperature, originCodeString, mortalityModeString, fixtypeString, utm{...},
+  lightConditionCode, lightConditionString`. v3 leaves out keys whose value is null ([VUPD3]; [LIVE]); a no-fix row
+  has no `latitude`.
+- `idFixType` ([SPEC3]): 0 No Fix, 1 GPS-1 Sat, 2 GPS-2 Sat, 3 GPS-2D, 4 GPS-3D, 5 val. GPS-3D. `originCode`: `I`
+  Iridium, `G` Globalstar, `S` GSM SMS, `F` GSM FTP, `C` collar, `A` Argos, `T` terminal. `idMortalityStatus` has no
+  published list ([LIVE]: 1 `normal`, 5 `Mortality no radius`).
+- Times have no zone (`2018-03-14T00:01:38`, [LIVE]; the spec's example has `Z`); UTC is INFERRED (INVENTA states UTC).
+  No-fix rows can carry placeholder times such as `2000-01-01T03:31:40` ([COLLAR] `vectronics_2.csv`).
+- A newer INVENTA API (`https://api.inventa.vectronic-wildlife.com/v1`, header `x-api-key`, `POST /gps` with
+  `collarIds`, paged, `gtId` cursor, ISO UTC times, valid positions only; [SPECINV]) uses one account key instead of
+  key files. Not used yet.
+- Movebank has a Vectronic live feed, set up in INVENTA ("Data Forwarding") ([MBLF], VERIFIED). Which sensor type the
+  fixes get there is UNVERIFIED, and our Movebank reader has not been tried on such a study.
+
+### What our client sends (`feeds/vectronic.py`). Run live against the public demo collar only
+
+- `[feeds.vectronic] keys_env` names a variable holding a folder of `.keyx` files (searched with its subfolders) or a
+  single file. Each cycle reads them: `collar@ID` -> `key`. A file that does not parse, or has no collar and key, is a
+  WARNING; a collar in the team file without a key fails alone. Keys are masked in every error text.
+- Per collar (each `vectronic` tag whose deployments have not all ended):
+  `GET https://api.vectronic-wildlife.com/v3/collar/<tag>/gps?collarkey=<key>&afterScts=<YYYY-MM-DDTHH:MM:SS>&
+  afterAcquisition=<first deploy_on>`. `afterScts` is a day before the collar's cursor, else its first `deploy_on`.
+  The window is on receipt time because Iridium and GSM collars send stored fixes late, and a recovered collar's
+  memory can be uploaded long after: a window on the fix time would miss them.
+- Each position becomes a GPS Plus X row (`acquisitionTime` -> `UTC_Date`/`UTC_Time`, `latitude` -> `Latitude [°]`,
+  `idFixType` -> `FixType` spelled as the export spells it, `mortalityModeString` -> `Mort. Status`, `mainVoltage` ->
+  `Main [V]`, `backupVoltage` -> `Beacon [V]`, ...) and the Vectronic parser reads the result. A fix pulled from the
+  API and the same fix imported from an export therefore get one key (tag, time to the second, fix type).
+- Cursor: `{"<collar id>": "<newest scts>"}`, no-fix rows included; it never moves back. A 403 (a wrong key) fails
+  that collar only.
+- [LIVE] on 2026-12-21: demo collar 1000001 from 2018-03-01 gave 330 rows, 326 without a fix and 4 fixes; a wrong
+  key gave "the server refused the credentials (HTTP 403)".
+
 ### Shared by every client (`feeds/common.py`)
 
 - Failures are per target (a WC deployment, a Lotek device, an Argos program or platform, a group of Kinéis
@@ -422,10 +521,11 @@ Parser rules:
 - Secrets are masked in every error text, in their plain, URL-, XML- and JSON-escaped spellings, before an error
   body is cut to length.
 
-## 5. Summary of what is unverified
+## 6. Summary of what is unverified
 
-- **Every live client** (`src/animalcentral/feeds/`): no request has been sent to a vendor; there is no account.
-  The clients are tested against recordings shaped after the sources above (pytest-httpx), not live answers.
+- **Every live client** (`src/animalcentral/feeds/`): no request has been sent to a vendor with a team's account.
+  The clients are tested against recordings shaped after the sources above (pytest-httpx), not live answers. The
+  Vectronic client has run against Vectronic's public demo collar.
 
 - WC: an explicit UTC statement for Locations `Date`; the whole API (no vendor docs); the `Other` type spelling;
   `R95`.
@@ -435,3 +535,5 @@ Parser rules:
   ArgosWeb CSV header.
 - Kinéis: the API user manual (rate limits, page size, token lifetime, `/retrieve-doppler`, class vocabulary); a
   captured live response with Doppler fields (the field list comes from the spec's examples).
+- Vectronic: a real export from a team (German-locale files, the CSV spelling of 1- and 2-satellite fixes, the full
+  `Origin` and `Mort. Status` vocabularies); the API's time zone; its rate limits; `Beacon [V]` = `backupVoltage`.

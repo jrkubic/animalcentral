@@ -12,7 +12,7 @@ from animalcentral.team import VENDORS
 
 SOURCE = "team"
 # A tag's main sensor, by vendor. A WC SPOT tag also sends FastGPS fixes; each event keeps its own sensor type.
-VENDOR_SENSOR = {"wildlife_computers": "argos", "lotek": "gps", "argos": "argos", "kineis": "argos"}
+VENDOR_SENSOR = {"wildlife_computers": "argos", "lotek": "gps", "argos": "argos", "kineis": "argos", "vectronic": "gps"}
 
 
 def deployment_uid(key: str) -> str:

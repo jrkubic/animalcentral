@@ -19,7 +19,8 @@ from typing import Any, Callable, Iterable
 from animalcentral.mappers.common import parse_ts
 
 # Vendor codes as written in the team file, with the name shown on the map and stored as the tag's manufacturer.
-VENDORS = {"wildlife_computers": "Wildlife Computers", "lotek": "Lotek", "argos": "Argos (CLS)", "kineis": "Kinéis"}
+VENDORS = {"wildlife_computers": "Wildlife Computers", "lotek": "Lotek", "argos": "Argos (CLS)", "kineis": "Kinéis",
+           "vectronic": "Vectronic"}
 STUDY_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")  # it goes into uids and keys that use ':' as a separator
 STUDY_FIELDS = ("id", "title", "contact", "license")
 DEPLOYMENT_FIELDS = ("tag", "vendor", "animal", "species", "deploy_on")
@@ -29,6 +30,7 @@ FEED_SETTINGS = {
     "lotek": {"username_env": True, "password_env": True},
     "argos": {"username_env": True, "password_env": True, "program": False},  # no program: one call per platform
     "kineis": {"username_env": True, "password_env": True},
+    "vectronic": {"keys_env": True},  # the folder (or file) of the collars' .keyx key files
 }
 # Upper case only: a mixed-case value is far more likely a password typed in the wrong place than a variable name.
 ENV_NAME = re.compile(r"^[A-Z_][A-Z0-9_]*$")
