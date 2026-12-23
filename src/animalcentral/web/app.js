@@ -7,6 +7,7 @@ const NO_END = 4102444800; // 2100-01-01, for studies with no end date
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 // Alerts come from the API (/api/alerts, /api/alert-areas), not the tiles: there are few, and they change each cycle.
+// Fire detections and smoke plumes are tiles too (fire_detections, smoke_plumes), read straight from their tables.
 const SEVERITY = { critical: "#dc2626", warning: "#d97706", info: "#2563eb" };
 const RECENT_CLOSED = 20; // closed alerts drawn faintly: the most recently closed ones
 const ALERTS_EVERY_MS = 5 * 60 * 1000; // watch runs a cycle every 15 min by default
@@ -96,7 +97,28 @@ function apply() {
     map.setFilter(id, base ? ["all", base, expression(kind, f)] : expression(kind, f));
   }
   applyAlerts(f);
+  applyEnvironment(f);
   updateExport();
+}
+
+// Fire detections (t: the satellite pass) and smoke plumes (t_start..t_end, the imagery they were drawn from), seen
+// in the chosen last days and within the year filters.
+function applyEnvironment(f) {
+  const days = Number($("fire_days").value);
+  const since = days ? Date.now() / 1000 - days * 86400 : null;
+  const fire = ["all"];
+  const smoke = ["all"];
+  for (const from of [since, f.start].filter((v) => v !== null)) {
+    fire.push([">=", ["get", "t"], from]);
+    smoke.push([">=", ["get", "t_end"], from]);
+  }
+  if (f.end !== null) {
+    fire.push(["<", ["get", "t"], f.end]);
+    smoke.push(["<", ["get", "t_start"], f.end]);
+  }
+  map.setFilter("fire", fire);
+  map.setFilter("smoke", smoke);
+  for (const id of ["fire", "smoke"]) map.setLayoutProperty(id, "visibility", $("fire").checked ? "visible" : "none");
 }
 
 // Alerts belong to your tags: shown while the filters let your tags through.
@@ -206,6 +228,30 @@ async function studyHtml(uid, note, others) {
 }
 
 const fmtTs = (iso) => (iso ? `${iso.slice(0, 16).replace("T", " ")} UTC` : "");
+const fmtEpoch = (t) => fmtTs(new Date(t * 1000).toISOString());
+
+function fireHtml(p) {
+  const power = p.frp === null || p.frp === undefined ? "not reported" : `${p.frp} MW`;
+  return `<div class="popup"><h3>Fire detected</h3><dl>
+      <dt>Seen</dt><dd>${esc(fmtEpoch(p.t))}</dd>
+      <dt>Satellite</dt><dd>${esc(p.satellite)}</dd>
+      <dt>Confidence</dt><dd>${esc(p.confidence)}</dd>
+      <dt>Power</dt><dd>${esc(power)}</dd></dl>
+      <p class="note">${esc("NASA FIRMS: a hot spot about 375 m across (VIIRS) or 1 km (MODIS).")}</p></div>`;
+}
+
+function smokeHtml(p) {
+  return `<div class="popup"><h3>Smoke plume</h3><dl>
+      <dt>Density</dt><dd>${esc(p.density)}</dd>
+      <dt>Drawn from</dt><dd>${esc(fmtEpoch(p.t_start))} to ${esc(fmtEpoch(p.t_end))}</dd>
+      <dt>Satellite</dt><dd>${esc(p.satellite)}</dd></dl>
+      <p class="note">${esc("NOAA HMS: smoke anywhere in the air, seen from above; not a ground reading.")}</p></div>`;
+}
+
+function showPopup(lngLat, html) {
+  popup?.remove();
+  popup = new maplibregl.Popup({ maxWidth: "340px" }).setLngLat(lngLat).setHTML(html).addTo(map);
+}
 
 // Open alerts, then the most recently closed ones (faint); an alert for a tag that never reported has no position.
 function alertFeatures() {
@@ -380,6 +426,7 @@ function historyRows(fixes) {
   return fixes.slice(-HISTORY_ROWS).reverse().map((f) => `<tr class="${esc(f.qc_flags.length ? "flagged" : "")}">` +
     `<td>${esc(fmtTs(f.ts).replace(" UTC", ""))}</td><td>${esc(f.lat.toFixed(3))}, ${esc(f.lon.toFixed(3))}</td>` +
     `<td>${esc(f.loc_quality)}</td><td>${esc(f.battery_v === null ? "" : f.battery_v.toFixed(2))}</td>` +
+    `<td>${esc(f.temp_c === null ? "" : f.temp_c.toFixed(1))}</td>` +
     `<td>${esc(f.qc_flags.join(", "))}</td></tr>`).join("");
 }
 
@@ -402,7 +449,8 @@ function animalHtml(t, fixes) {
     <div class="replay"><button type="button" data-replay="play" aria-label="Play">&#9654;</button>
       <input type="range" data-replay="slider" min="0" max="0" value="0"><span data-replay="at"></span></div>
     <h3>Fix history <span class="sub">(newest ${esc(shown)} of ${esc(fixes.length)})</span></h3>
-    <table class="history"><thead><tr><th>UTC</th><th>Position</th><th>Class</th><th>V</th><th>QC</th></tr></thead>
+    <table class="history"><thead><tr><th>UTC</th><th>Position</th><th>Class</th><th>V</th>
+      <th title="Air temperature at the fix (Open-Meteo, 2 m)">°C</th><th>QC</th></tr></thead>
     <tbody>${historyRows(fixes)}</tbody></table>`;
 }
 
@@ -527,6 +575,11 @@ map.on("click", (e) => {
     showAlert(ring.properties.id);
     return;
   }
+  const fire = map.queryRenderedFeatures(hitBox(e.point), { layers: ["fire"] })[0];
+  if (fire) {
+    showPopup(e.lngLat, fireHtml(fire.properties));
+    return;
+  }
   const { features, studies } = hits(e.point);
   if (features.length) {
     const p = features[0].properties;
@@ -534,6 +587,12 @@ map.on("click", (e) => {
     showStudy(p.study_uid, e.lngLat, p.source === "team" ? teamNote(p) : featureNote(p), others);
   } else if (studies.length) {
     showStudy(studies[0].uid, e.lngLat, "", studies.slice(1).map((o) => ({ uid: o.uid, title: o.title })));
+  } else {
+    // a plume covers half a state: it answers only a click on nothing else (the densest plume there)
+    const plumes = map.queryRenderedFeatures(e.point, { layers: ["smoke"] });
+    const rank = { light: 1, medium: 2, heavy: 3 };
+    const densest = plumes.sort((a, b) => (rank[b.properties.density] || 0) - (rank[a.properties.density] || 0))[0];
+    if (densest) showPopup(e.lngLat, smokeHtml(densest.properties));
   }
 });
 map.on("mousemove", (e) => {
@@ -541,10 +600,15 @@ map.on("mousemove", (e) => {
   // Cheaper than hits(): stop at the first layer group that has something under the cursor.
   const box = hitBox(e.point);
   const any = (layers) => map.queryRenderedFeatures(box, { layers }).length > 0;
-  map.getCanvas().style.cursor = any(["alert-rings", ...FEATURE_LAYERS]) || any(STUDY_LAYERS) ? "pointer" : "";
+  map.getCanvas().style.cursor = any(["alert-rings", "fire", ...FEATURE_LAYERS]) || any(STUDY_LAYERS) ? "pointer" : "";
 });
 
 map.on("load", async () => {
+  // Smoke first, under everything: grey, darker where denser.
+  map.addSource("smoke", { type: "vector", url: `${TILES}/smoke_plumes` });
+  map.addLayer({ id: "smoke", type: "fill", source: "smoke", "source-layer": "smoke_plumes",
+    paint: { "fill-color": "#4b5563",
+             "fill-opacity": ["match", ["get", "density"], "heavy", 0.38, "medium", 0.24, 0.12] } });
   map.addSource("studies", { type: "vector", url: `${TILES}/study_footprints` });
   map.addSource("tracks", { type: "vector", url: `${TILES}/tracks` });
   map.addSource("detections", { type: "vector", url: `${TILES}/receiver_detections` });
@@ -586,6 +650,13 @@ map.on("load", async () => {
   map.addLayer({ id: "detections", type: "circle", source: "detections", "source-layer": "receiver_detections",
     paint: { "circle-color": COLOR, "circle-opacity": 0.8,
              "circle-radius": ["interpolate", ["linear"], ["get", "n_detections"], 1, 2, 1000, 7] } });
+  // Fire detections above the tracks, sized by fire radiative power (log: 1 MW to over 1,000 MW); low confidence faint.
+  map.addSource("fire", { type: "vector", url: `${TILES}/fire_detections` });
+  map.addLayer({ id: "fire", type: "circle", source: "fire", "source-layer": "fire_detections",
+    paint: { "circle-color": "#f97316", "circle-stroke-color": "#7c2d12", "circle-stroke-width": 0.8,
+             "circle-radius": ["interpolate", ["linear"], ["ln", ["+", 1, ["coalesce", ["get", "frp"], 0]]],
+                               0, 2.5, 7, 8],
+             "circle-opacity": ["case", ["==", ["get", "confidence"], "low"], 0.45, 0.9] } });
   // Alert areas as dashed outlines, alerts as rings on top of everything: red critical, amber warning, blue info.
   map.addSource("alert-areas", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
   map.addLayer({ id: "alert-areas", type: "line", source: "alert-areas",
@@ -613,7 +684,15 @@ map.on("load", async () => {
   loadAlertAreas();
   Promise.all([loadAlerts(), loadTags()]).then(focusHash);
   window.addEventListener("hashchange", focusHash);
-  setInterval(() => { loadAlerts(); loadTags(); }, ALERTS_EVERY_MS);
+  // The fire filter's "last N days" moves with the clock, and MapLibre keeps the tiles it has: setUrl fetches the fire
+  // and smoke tiles again, so new detections appear on an open page.
+  setInterval(() => {
+    loadAlerts();
+    loadTags();
+    map.getSource("fire").setUrl(`${TILES}/fire_detections`);
+    map.getSource("smoke").setUrl(`${TILES}/smoke_plumes`);
+    applyEnvironment(filters());
+  }, ALERTS_EVERY_MS);
   try {
     const species = await (await fetch("/api/species")).json();
     for (const name of species) $("species").add(new Option(name, name));

@@ -100,7 +100,8 @@ def test_your_tags_with_last_fix_battery_threshold_and_open_alerts(client, db):
 def test_an_animal_s_fixes_in_time_order_for_its_page(client):
     fixes = client.get("/api/fixes", params={"deployment": DEP_UID}).json()
     assert [f["ts"] for f in fixes] == ["2024-07-01T10:00:00Z", "2024-07-02T10:00:00Z"]
-    assert set(fixes[0]) == {"ts", "lon", "lat", "sensor_type", "loc_quality", "loc_error_m", "qc_flags", "battery_v"}
+    assert set(fixes[0]) == {"ts", "lon", "lat", "sensor_type", "loc_quality", "loc_error_m", "qc_flags", "battery_v",
+                             "temp_c"}  # temp_c: null until [environment.temperature] looks it up
     newest = client.get("/api/fixes", params={"deployment": DEP_UID, "limit": 1}).json()
     assert [f["ts"] for f in newest] == ["2024-07-02T10:00:00Z"]
     assert client.get("/api/fixes", params={"deployment": "team:demo:dep:nope"}).status_code == 404

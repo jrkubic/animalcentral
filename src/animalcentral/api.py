@@ -323,8 +323,9 @@ order by i.source_individual_id, d.deploy_on
 FIXES_SQL = f"""
 select * from (
   select {_utc_iso("e.ts")} as ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type, e.loc_quality,
-         e.loc_error_m, e.qc_flags, {VOLTS} as battery_v
+         e.loc_error_m, e.qc_flags, {VOLTS} as battery_v, t.temp_c
   from canonical.event e left join {RAW_ROW}
+  left join env.fix_temperature t on t.event_uid = e.uid and t.ts = e.ts
   where e.deployment_uid = %(uid)s and {FIX_KINDS}
   order by e.ts desc limit %(limit)s
 ) newest order by ts
@@ -351,7 +352,8 @@ def tags(conn=Depends(get_conn)):
 @app.get("/api/fixes")
 def deployment_fixes(deployment: str, limit: int = Query(5000, ge=1, le=50000), conn=Depends(get_conn)):
     """One animal's fixes in time order (the newest `limit`), for its page: position, Argos class, error radius, QC
-    flags and battery voltage. (Not under /api/deployments/: that route takes the rest of the path as the uid.)"""
+    flags, battery voltage, and air temperature where looked up ([environment.temperature]). (Not under
+    /api/deployments/: that route takes the rest of the path as the uid.)"""
     uid = deployment
     if conn.execute("select 1 from canonical.deployment where uid = %(uid)s", {"uid": uid}).fetchone() is None:
         raise HTTPException(404, f"No deployment with uid {uid}")

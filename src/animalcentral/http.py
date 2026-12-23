@@ -80,7 +80,8 @@ class Http:
                 # TooManyRedirects, DecodingError, ...: retrying will not change the outcome.
                 raise HttpError(f"{method} {url} failed: {exc}") from exc
             else:
-                if resp.is_redirect and not self._client.follow_redirects:
+                # has_redirect_location, not is_redirect: a 304 Not Modified (a conditional GET) is a 3xx too
+                if resp.has_redirect_location and not self._client.follow_redirects:
                     raise HttpError(f"{method} {url} was redirected ({resp.status_code}); redirects are not "
                                     "followed for this client", resp.status_code)
                 if resp.status_code not in RETRY_STATUS:

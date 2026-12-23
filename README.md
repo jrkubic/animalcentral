@@ -43,9 +43,16 @@ A 2½-minute captioned walkthrough with the synthetic demo team: [docs/media/ani
   - **battery:** a collar's battery is running down (Lotek and Vectronic, which report a voltage), so you can act
     while it still reports;
   - **cluster:** GPS fixes gather at one place, even for under an hour or across trips away and back: the kills, dens,
-    beds and carcasses a field crew visits.
+    beds and carcasses a field crew visits;
+  - **fire:** an animal is near a fire a satellite has detected, or under a smoke plume;
+  - **heat:** the air temperature where an animal is stays above a threshold for hours.
 
   Each alert is a ring on the map and a JSON POST to your webhook. (Alerts.)
+- **Not knowing what conditions the animals are in.** `watch` also fetches the fires NASA's satellites detect around
+  your animals (FIRMS) and the smoke plumes NOAA maps over North America (HMS). Both are drawn on the map, and the
+  `fire` rule alerts on them while the fire is burning. It also looks up the air temperature at each fix
+  (Open-Meteo), for the `heat` rule: a moose above the temperature at which it starts to suffer heat stress. (Fire,
+  smoke and temperature.)
 - **Day-to-day operations.** `push thingsboard` turns each deployment into a ThingsBoard device, each fix into
   telemetry and each open alert into an alarm. The Wildlife Monitoring & Tracking Center dashboard shows:
   - which tags reported in the last 48 hours;
@@ -215,6 +222,19 @@ min_fixes = 2                        # optional (the default)
 min_hours = 1                        # optional: time on site before it counts (default: none)
 severity = "info"
 
+[[alert]]
+kind = "fire"                        # near a fire or under smoke; needs [environment.fire] and/or [environment.smoke]
+distance_km = 10                     # a fire detected within this distance of a fix, and/or
+smoke = "medium"                     # the fix under a plume at least this dense: light | medium | heavy
+hours = 24                           # optional (the default): how far apart in time a fix and a fire or plume can be
+min_confidence = "nominal"           # optional (the default): leave out low-confidence detections
+
+[[alert]]
+kind = "heat"                        # air temperature at the fixes above above_c; needs [environment.temperature]
+above_c = 14                         # moose in summer (Renecker & Hudson 1986); -5 with winter months for winter
+hours = 6                            # optional: confirmed after this long above it (default: at once)
+months = [5, 6, 7, 8, 9]             # optional: only fixes in these months (UTC); default: all year
+
 [notify]
 webhook_url = "https://hooks.example.org/..."  # or webhook_url_env = "ALERT_WEBHOOK" to keep the URL out of the file
 map_url = "http://localhost:8090/"             # the map link in each notification (this is the default)
@@ -240,6 +260,7 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
   a fix joins the nearest cluster whose centre is within `radius_m` and whose last fix is at most `window_hours` old,
   else it starts one; the centre moves with each fix. Time on site adds
   up the intervals between consecutive fixes in the cluster, so time away is not counted; a return is another visit.
+  (Fire and heat rules are described under Fire, smoke and temperature.)
   An alert opens at the cluster's first fix once it has `min_fixes` fixes and `min_hours` on site; its position is
   the centre, and its details give fixes, visits and hours. GPS fixes only: Argos error is larger than any useful
   radius. One fix every few hours makes `min_fixes = 2` a long stay; one every 20 minutes, a short one. A place the
@@ -257,6 +278,72 @@ uv run animalcentral alerts teams/my-project.toml --notify    # the same, and se
 - **The map** draws open alerts as rings (red critical, amber warning) and the 20 most recently closed ones faintly,
   outlines geofence areas with dashes, and lists alerts in the panel. Click one to fly to it.
 
+## Fire, smoke and temperature
+
+`[environment.*]` tables in the team file fetch environmental data around your animals (issue #22):
+
+```toml
+[environment.fire]                   # NASA FIRMS active fire detections, worldwide
+map_key_env = "FIRMS_MAP_KEY"        # a free key, by email: https://firms.modaps.eosdis.nasa.gov/api/map_key/
+satellites = ["VIIRS_NOAA20", "VIIRS_NOAA21"]  # optional (the default); also VIIRS_SNPP, MODIS
+margin_km = 50                       # optional (the default): how far around the animals to fetch fires
+
+[environment.smoke]                  # NOAA HMS smoke plumes, North America; no key, no settings
+
+[environment.temperature]            # Open-Meteo air temperature at each fix, worldwide; no key, no settings
+```
+
+```
+uv run --env-file .env animalcentral environment teams/my-project.toml        # what each watch cycle does
+uv run --env-file .env animalcentral environment teams/my-project.toml --start 2024-06-01 --end 2024-09-30  # history
+```
+
+- **Fires** come from [FIRMS](https://firms.modaps.eosdis.nasa.gov/), which finds hot spots in satellite images. Each
+  detection is a point with a time (the satellite pass), a confidence (low, nominal or high) and a fire radiative
+  power in MW. A VIIRS hot spot is about 375 m across, a MODIS one 1 km. Detections appear within about 3 hours of a
+  pass, and within minutes over the US and Canada. FIRMS is asked only about boxes around each animal's fixes,
+  widened by `margin_km` (and at least the widest fire rule); boxes that overlap are merged. Suomi NPP has sent
+  nothing since 2026-11-12, so the default is NOAA-20 and NOAA-21. History older than FIRMS's near-real-time data
+  comes from its standard-processing archive.
+- **Smoke** comes from NOAA's [Hazard Mapping System](https://www.ospo.noaa.gov/products/land/hms.html): analysts
+  draw plumes on GOES satellite images several times a day, graded light, medium or heavy, with the time span of the
+  images. A plume is smoke anywhere in the air seen from above, not a ground-level reading. A day's file is fetched
+  only when it has changed.
+- **Temperature** comes from [Open-Meteo](https://open-meteo.com/en/docs/historical-weather-api)'s historical
+  weather API: hourly 2 m air temperature from reanalysis back to 1940, completed with forecast models for the last
+  few days. Each unflagged fix without one is looked up once (by 0.1° cell, between the hours either side of it) and
+  stored with the fix; a fix a re-import moves is looked up again. It is the model's temperature for a cell 9 to 25
+  km across, not what the animal felt in shade or water. Open-Meteo is free for non-commercial use, about 10,000
+  calls a day. The animal page shows it in the fix history (°C).
+- **Each `watch` cycle** fetches today and yesterday (and the days since the last cycle, up to 10, after a pause;
+  temperatures for fixes of the last 10 days that have none), in an `environment` step before the alerts.
+  `environment` without `--start` does the same; with `--start` it loads history. Either way it then evaluates the
+  alert rules without notifying: what opened or closed more than 10 days ago is recorded as dealt with, so loading
+  history never sends anything, and anything more recent is left for `watch` (or `alerts --notify`) to send. A
+  failed request is listed in the run and asked for again next cycle; what the other requests brought is kept. The
+  FIRMS key is in the request URL, so it is masked in every error. Detections and plumes are stored once for every
+  team on the machine.
+- **The `fire` rule** opens at the first fix within `distance_km` of a detection at least `min_confidence`, seen no
+  more than `hours` before or after the fix, or under a plume at least as dense as `smoke` drawn from images within
+  `hours` of it. It closes at the next fix with neither, and ignores QC-flagged fixes. The message names the nearest
+  fire, its time, satellite and power, or the plume; the details add how many detections there were and the closest
+  any fix of the episode came. A fix taken before a satellite pass is matched to the fire only once that pass is
+  processed, so a short `hours` can close an alert between passes and open it again; 24 h makes that rare. A fire
+  or plume seen later can also move an alert's opening to an earlier fix: it stays the same alert (same link, not
+  announced twice).
+- **The `heat` rule** opens at the first fix above `above_c` of a run of such fixes lasting at least `hours`, and
+  closes at the next fix at or below it (or in a month the rule leaves out). Fixes with no temperature yet are
+  skipped. The thresholds that suit moose are commonly cited from Renecker & Hudson (1986, *Can. J. Zool.*
+  64:322–327): 14 °C in summer and −5 °C in winter, so a team can keep a summer rule and a winter one, each with
+  its `months`. The message gives how long and how hot.
+- **The map** draws detections as orange dots (bigger for more power, faint for low confidence) and plumes as grey
+  haze, darker where denser. "Fire and smoke" in the panel turns them off and chooses how recent: the last 24 hours,
+  7 days (the default), 30 days or any time. Click a dot or a plume for its details. On an existing install, run
+  `init-db` and then `docker compose restart martin`: Martin reads its list of layers when it starts.
+- **Unverified:** without a FIRMS key, the client has not been run against the FIRMS API. Its CSV columns were checked
+  against FIRMS's public files; the rest follows FIRMS's API pages (`environment/firms.py`). The HMS and Open-Meteo
+  clients were run against their servers (2025-08-13 to 17: 268 plumes, and the temperature at 18 fixes).
+
 ## Your tags on the map
 
 The panel starts with your own tags:
@@ -269,7 +356,7 @@ Click a tag, or "Open … page" in an alert's popup, for **the animal's page**:
 - its deployment, last fix and fix count;
 - a battery chart with the alert threshold as a dashed line;
 - a **replay** that draws the track fix by fix, with a slider and a play button;
-- the newest 200 fixes with Argos class, battery and QC flags.
+- the newest 200 fixes with Argos class, battery, air temperature (with `[environment.temperature]`) and QC flags.
 
 The page has its own link (`#animal=<deployment>`), like an alert's (`#alert=<id>`). QC-flagged fixes are listed but
 left out of the track and the replay, as they are on the map.

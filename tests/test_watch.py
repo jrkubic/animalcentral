@@ -270,7 +270,7 @@ def test_once_with_replay_exits_0_and_a_second_cycle_has_nothing_new(db, run):
 @pytest.mark.db
 def test_a_team_file_without_feeds_is_refused(run):
     result = run(DEMO / "team.toml", "--once")
-    assert result.exit_code == 2 and "no [feeds.<vendor>] tables" in result.output
+    assert result.exit_code == 2 and "no [feeds.<vendor>] or [environment.<source>] tables" in result.output
 
 
 def test_bad_durations_are_refused_before_anything_runs():
