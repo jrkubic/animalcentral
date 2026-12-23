@@ -394,8 +394,9 @@ def environment_cmd(
                                      "a live pull, as each watch cycle does (today and the days since the last)."),
     end: str | None = typer.Option(None, "--end", help="The last day to load with --start (default: today)."),
 ) -> None:
-    """Fetch fire detections (NASA FIRMS) and smoke plumes (NOAA HMS) around the team's animals, then evaluate the
-    alert rules without notifying, so loading history never sends anything."""
+    """Fetch fire detections (NASA FIRMS), smoke plumes (NOAA HMS) and fix temperatures (Open-Meteo) around the
+    team's animals, then evaluate the alert rules without notifying: what opened or closed more than 10 days ago is
+    recorded as dealt with, so loading history never sends anything; anything more recent is left for watch."""
     first, last = _day(start, "--start"), _day(end, "--end")
     if last and not first:
         raise typer.BadParameter("give --start too", param_hint="--end")
@@ -423,7 +424,11 @@ def environment_cmd(
     with connect() as conn:
         _step(conn, "team", "environment", fetch, run_ids)
         if team.alerts:
-            _step(conn, "team", "alerts", lambda run_id, skips: (len(alert_rules.evaluate(conn, team)), 0), run_ids)
+            # what happened before the live window is history, recorded as dealt with; what is recent is left for
+            # watch (or `alerts --notify`) to send
+            recent = alert_rules.utcnow() - timedelta(days=env_data.CATCH_UP)
+            _step(conn, "team", "alerts", lambda run_id, skips: (
+                len(alert_rules.evaluate(conn, team, pending_after=recent)), 0), run_ids)
         typer.echo("\nEnvironment report")
         _print_report(conn, run_ids)
         _exit_if_failed(conn, run_ids)

@@ -167,13 +167,15 @@ def _runs(wanted: list[date], satellite: str, available: dict[str, tuple[date, d
 
 
 def pull_fire(conn: psycopg.Connection, team: Team, client: firms.Firms, wanted: list[date], today: date,
-              redact) -> Pulled:
+              redact, history: bool = False) -> Pulled:
     out = Pulled("fire")
     if not wanted:
         return out
     settings = team.environment["fire"]
     available = None
-    if wanted[0] < today - timedelta(days=RECENT):  # history: the older days may be in the SP archive only
+    # History only: the older days may be in the SP archive alone. A live pull's days (CATCH_UP at most) are all still
+    # NRT, so it never depends on data_availability answering.
+    if history and wanted[0] < today - timedelta(days=RECENT):
         try:
             available = client.availability()
         except Exception as exc:
@@ -185,6 +187,7 @@ def pull_fire(conn: psycopg.Connection, team: Team, client: firms.Firms, wanted:
             key = (first, n)
             if key not in boxes_for:
                 boxes_for[key] = areas(conn, team, first, first + timedelta(days=n - 1), margin)
+                conn.commit()  # no transaction stays open while FIRMS answers
             for box in boxes_for[key]:
                 requests += 1
                 try:
@@ -293,8 +296,10 @@ def pull(conn: psycopg.Connection, team: Team, *, now: datetime, start: date | N
         if "fire" in team.environment:
             key = FIRE_CURSOR.format(study=team.id)
             wanted = days(start, end or today) if start else live_days(get_cursor(conn, SOURCE, key), today)
+            conn.commit()
             try:
-                result = pull_fire(conn, team, _fire_client(team, http, secrets, env), wanted, today, secrets.redact)
+                result = pull_fire(conn, team, _fire_client(team, http, secrets, env), wanted, today, secrets.redact,
+                                   history=start is not None)
             except EnvError as exc:
                 result = Pulled("fire", failures=[str(exc).removeprefix("fire: ")])
             if start is None and not result.failures:
@@ -303,6 +308,7 @@ def pull(conn: psycopg.Connection, team: Team, *, now: datetime, start: date | N
             results.append(result)
         if "smoke" in team.environment:
             state = _load(get_cursor(conn, SOURCE, SMOKE_CURSOR))
+            conn.commit()
             wanted = days(start, end or today) if start else live_days(state.get("last"), today)
             result, etags = pull_smoke(conn, http, wanted, state.get("etags", {}) if start is None else {},
                                        secrets.redact)

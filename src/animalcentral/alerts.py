@@ -503,8 +503,24 @@ def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
     return found
 
 
-def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, *, live: bool = False
-             ) -> list[dict[str, Any]]:
+# Rules whose episodes can start earlier or later as data arrives after them: a detection or plume seen after a fix
+# (fire rules look `hours` either side), a temperature looked up late (heat). Their episode keeps its alert when its
+# opening moves, rather than being deleted (its closing never sent) and opened again under a new id.
+MOVING_START = {"fire", "heat"}
+
+
+def _same_episode(unmatched: dict[tuple[str, str, datetime], dict[str, Any]], key: tuple[str, str, datetime],
+                  ep: Episode) -> dict[str, Any] | None:
+    """The stored alert of the same rule and deployment, no longer found as it was, whose time span overlaps ep's
+    (the earliest, if several do)."""
+    forever = datetime.max.replace(tzinfo=timezone.utc)
+    overlapping = [r for (rule_id, dep, _), r in unmatched.items() if (rule_id, dep) == key[:2]
+                   and r["opened_at"] < (ep.closed_at or forever) and ep.opened_at < (r["closed_at"] or forever)]
+    return min(overlapping, key=lambda r: (r["opened_at"], r["id"]), default=None)
+
+
+def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, *, live: bool = False,
+             pending_after: datetime | None = None) -> list[dict[str, Any]]:
     """Compute every episode of the team's rules as of `now` (default: the current time), store them, delete stored
     episodes that no longer follow from the data or the team file, and return the transitions since the last
     evaluation: episodes newly opened, newly closed (both, for one that did both in between), in time order.
@@ -514,7 +530,9 @@ def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
     transitions as dealt with (the notified_* columns are set, nothing is sent). Even a live run is silent for a rule
     evaluated for the first time, or whose settings changed: the first evaluation of a team, or a rule added to a
     team with months of data, would otherwise announce every past episode. A transition left unsent (the webhook was
-    down) stays pending until a later notify() succeeds; a non-live evaluation does not clear it.
+    down) stays pending until a later notify() succeeds; a non-live evaluation does not clear it. `pending_after`
+    narrows "dealt with" for a non-live evaluation to transitions before it: later ones are left for the next live run
+    to send (`animalcentral environment` loads recent data too, which must not silence today's fire).
 
     Committed before returning. Raises AlertError for a geofence area PostGIS finds invalid."""
     now = now or utcnow()
@@ -523,15 +541,26 @@ def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
     found = _found(conn, team, study_uid, now)
     stored = {(r["rule_id"], r["deployment_uid"], r["opened_at"]): r for r in conn.execute(
         "select * from ops.alert where study_uid = %s", (study_uid,))}
+    unmatched = {k: r for k, r in stored.items() if k not in found}
     stamp, changes = utcnow(), []  # changes: (alert id, "opened" | "closed")
+
+    def silent(rule: AlertRule, at: datetime) -> bool:
+        if live or rule.id in fresh:
+            return rule.id in fresh
+        return pending_after is None or at < pending_after
+
     for key in sorted(found, key=lambda k: (k[2], k[0], k[1])):  # time order, so ids follow it on a rebuild
         rule, d, ep = found[key]
-        silent = not live or rule.id in fresh
         cols = _columns(rule, d, ep)
         old = stored.get(key)
+        if old is None and rule.kind in MOVING_START:
+            old = _same_episode(unmatched, key, ep)
+            if old is not None:  # the same alert, opening earlier or later: keep it, and what was sent of it
+                del unmatched[(old["rule_id"], old["deployment_uid"], old["opened_at"])]
+                cols["opened_at"] = key[2]
         if old is None:
-            cols.update(notified_open_at=stamp if silent else None,
-                        notified_close_at=stamp if silent and ep.closed_at else None)
+            cols.update(notified_open_at=stamp if silent(rule, ep.opened_at) else None,
+                        notified_close_at=stamp if ep.closed_at and silent(rule, ep.closed_at) else None)
             names = ["study_uid", "rule_id", "deployment_uid", "opened_at", *cols]
             values = [study_uid, *key, *(Jsonb(v) if k == "details" else v for k, v in cols.items())]
             alert_id = conn.execute(f"insert into ops.alert ({', '.join(names)}) values "
@@ -544,13 +573,13 @@ def evaluate(conn: psycopg.Connection, team: Team, now: datetime | None = None, 
         if old["closed_at"] is None and ep.closed_at is not None:
             changes.append((old["id"], "closed"))
             # an opening still waiting to be sent takes its closing with it, so no receiver hears only half
-            updates["notified_close_at"] = stamp if silent and old["notified_open_at"] else None
+            updates["notified_close_at"] = stamp if silent(rule, ep.closed_at) and old["notified_open_at"] else None
         elif old["closed_at"] is not None and ep.closed_at is None:  # its closing fix was flagged or removed
             updates["notified_close_at"] = None
         if updates:
             conn.execute(f"update ops.alert set {', '.join(f'{k} = %s' for k in updates)} where id = %s",
                          [*(Jsonb(v) if k == "details" else v for k, v in updates.items()), old["id"]])
-    stale = [r["id"] for key, r in stored.items() if key not in found]
+    stale = [r["id"] for r in unmatched.values()]
     conn.execute("delete from ops.alert where id = any(%s)", (stale,))
     conn.commit()
     return transitions(conn, team, changes)

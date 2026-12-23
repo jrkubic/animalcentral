@@ -317,16 +317,20 @@ uv run --env-file .env animalcentral environment teams/my-project.toml --start 2
   calls a day. The animal page shows it in the fix history (°C).
 - **Each `watch` cycle** fetches today and yesterday (and the days since the last cycle, up to 10, after a pause;
   temperatures for fixes of the last 10 days that have none), in an `environment` step before the alerts.
-  `environment` without `--start` does the same; with `--start` it loads history. Either way it then evaluates the alert rules without notifying, so loading history never sends
-  anything (like `alerts`, it takes the changes it finds away from a running `watch`). A failed request is listed
-  in the run and asked for again next cycle; what the other requests brought is kept. The FIRMS key is in the
-  request URL, so it is masked in every error. Detections and plumes are stored once for every team on the machine.
+  `environment` without `--start` does the same; with `--start` it loads history. Either way it then evaluates the
+  alert rules without notifying: what opened or closed more than 10 days ago is recorded as dealt with, so loading
+  history never sends anything, and anything more recent is left for `watch` (or `alerts --notify`) to send. A
+  failed request is listed in the run and asked for again next cycle; what the other requests brought is kept. The
+  FIRMS key is in the request URL, so it is masked in every error. Detections and plumes are stored once for every
+  team on the machine.
 - **The `fire` rule** opens at the first fix within `distance_km` of a detection at least `min_confidence`, seen no
   more than `hours` before or after the fix, or under a plume at least as dense as `smoke` drawn from images within
   `hours` of it. It closes at the next fix with neither, and ignores QC-flagged fixes. The message names the nearest
   fire, its time, satellite and power, or the plume; the details add how many detections there were and the closest
   any fix of the episode came. A fix taken before a satellite pass is matched to the fire only once that pass is
-  processed, so a short `hours` can close an alert between passes and open it again; 24 h makes that rare.
+  processed, so a short `hours` can close an alert between passes and open it again; 24 h makes that rare. A fire
+  or plume seen later can also move an alert's opening to an earlier fix: it stays the same alert (same link, not
+  announced twice).
 - **The `heat` rule** opens at the first fix above `above_c` of a run of such fixes lasting at least `hours`, and
   closes at the next fix at or below it (or in a month the rule leaves out). Fixes with no temperature yet are
   skipped. The thresholds that suit moose are commonly cited from Renecker & Hudson (1986, *Can. J. Zool.*

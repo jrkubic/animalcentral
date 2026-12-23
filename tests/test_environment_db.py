@@ -306,6 +306,54 @@ def test_a_fire_rule_leaves_out_flagged_fixes_and_other_animals(db, exposed):
     assert first["opened_at"] == T0 + 2 * H
 
 
+@pytest.mark.db
+def test_a_fire_seen_late_moves_the_alert_s_opening_instead_of_opening_another(db, make_team):
+    team = make_team(FIRE, '\n[[alert]]\nid = "fire"\nkind = "fire"\ndistance_km = 10\nanimals = ["M-01"]\n')
+    seed(db, team, "M-01", (T0, -91.8, 47.6), (T0 + 4 * H, -91.8, 47.9), (T0 + 30 * H, -80.0, 40.0))
+    firms.store(db, [fire(-91.8, 47.92, 3)])  # near hour 4 only
+    db.commit()
+    alerts.evaluate(db, team, T0 + 40 * H, live=True)  # the rule's first evaluation: silent
+    alerts.evaluate(db, team, T0 + 40 * H, live=True)
+    (before,) = db.execute("select * from ops.alert").fetchall()
+    assert before["opened_at"] == T0 + 4 * H
+    firms.store(db, [fire(-91.8, 47.62, 10)])  # a later pass sees a fire near hour 0, within 24 h of it
+    db.commit()
+    assert alerts.evaluate(db, team, T0 + 40 * H, live=True) == []  # nothing new to send
+    (after,) = db.execute("select * from ops.alert").fetchall()
+    assert (after["id"], after["opened_at"], after["event_uid"]) == (
+        before["id"], T0, f"team:M-01:{T0.isoformat()}")
+    assert after["notified_open_at"] == before["notified_open_at"] and not alerts.pending(db, team)
+
+
+@pytest.mark.db
+def test_a_non_live_evaluation_can_leave_recent_transitions_for_watch(db, exposed):
+    alerts.evaluate(db, exposed, T0)  # the rule's first evaluation (always silent), before any fix
+    alerts.evaluate(db, exposed, T0 + 100 * H, pending_after=T0 + 4 * H)
+    rows = db.execute("select opened_at, notified_open_at, notified_close_at from ops.alert order by opened_at")
+    (old, recent) = rows.fetchall()
+    assert old["notified_open_at"] and old["notified_close_at"]  # opened at hour 1, closed at 3: history
+    assert recent["notified_open_at"] is None  # opened at hour 4: watch sends it
+    assert [t["transition"] for t in alerts.pending(db, exposed)] == ["opened"]
+
+
+@pytest.mark.db
+def test_a_live_pull_never_waits_on_data_availability(db, live_team, monkeypatch):
+    db.execute("insert into ops.cursor (source, key, value) values ('team', 'environment:moose-team:fire', "
+               "'2026-08-05')")  # watch was stopped for ten days
+    db.commit()
+
+    def unavailable(self):
+        raise AssertionError("a live pull asked data_availability")
+    asked = []
+    monkeypatch.setattr(firms.Firms, "availability", unavailable)
+    monkeypatch.setattr(firms.Firms, "area", lambda self, source, box, first, n: asked.append((source, first, n))
+                        or ([], 0))
+    (fire,) = env_data.pull(db, load_team_text(live_team, FIRE), now=NOW, env={"FIRMS_MAP_KEY": KEY}, http=http())
+    # NRT for every day back to the cursor (the early days have no fix near them, so nothing is asked for them)
+    assert not fire.failures and {s for s, *_ in asked} == {"VIIRS_NOAA20_NRT", "VIIRS_NOAA21_NRT"}
+    assert fire.notes[0].endswith("2026-08-05 to 2026-08-15")  # a day before the cursor, capped at CATCH_UP days
+
+
 # --- temperature and the heat rule ---------------------------------------------------------------------------------
 
 TEMPERATURE = "\n[environment.temperature]\n"

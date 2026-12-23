@@ -684,8 +684,15 @@ map.on("load", async () => {
   loadAlertAreas();
   Promise.all([loadAlerts(), loadTags()]).then(focusHash);
   window.addEventListener("hashchange", focusHash);
-  // the fire filter's "last N days" moves with the clock; Martin serves new detections from its tables as they come
-  setInterval(() => { loadAlerts(); loadTags(); applyEnvironment(filters()); }, ALERTS_EVERY_MS);
+  // The fire filter's "last N days" moves with the clock, and MapLibre keeps the tiles it has: setUrl fetches the fire
+  // and smoke tiles again, so new detections appear on an open page.
+  setInterval(() => {
+    loadAlerts();
+    loadTags();
+    map.getSource("fire").setUrl(`${TILES}/fire_detections`);
+    map.getSource("smoke").setUrl(`${TILES}/smoke_plumes`);
+    applyEnvironment(filters());
+  }, ALERTS_EVERY_MS);
   try {
     const species = await (await fetch("/api/species")).json();
     for (const name of species) $("species").add(new Option(name, name));
