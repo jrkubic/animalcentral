@@ -1,7 +1,9 @@
 """Environmental data near a team's animals (issue #22), from the team file's [environment.<source>] tables.
 
-fire   NASA FIRMS active fire detections (firms.py), asked for in boxes around the animals' fixes.
-smoke  NOAA HMS smoke plumes (hms.py): whole days over North America.
+fire         NASA FIRMS active fire detections (firms.py), asked for in boxes around the animals' fixes.
+smoke        NOAA HMS smoke plumes (hms.py): whole days over North America.
+temperature  Open-Meteo air temperature at each fix (temperature.py), for heat rules; fixes without one are looked
+             up, those of the last CATCH_UP days live.
 
 `watch` runs pull() every cycle, as its `environment` step before `alerts`, so a fire rule sees this cycle's
 detections. A live pull asks for today and the days since a day before its cursor (today and yesterday the first
@@ -24,7 +26,7 @@ from typing import Any, Mapping
 
 import psycopg
 
-from animalcentral.environment import firms, hms
+from animalcentral.environment import firms, hms, temperature
 from animalcentral.feeds.common import Secrets
 from animalcentral.http import Http
 from animalcentral.ops import get_cursor, set_cursor
@@ -54,7 +56,7 @@ class Pulled:
     failures: list[str] = field(default_factory=list)
 
     def line(self) -> str:
-        what = {"fire": "detections", "smoke": "plumes"}[self.source]
+        what = {"fire": "detections", "smoke": "plumes", "temperature": "fixes"}[self.source]
         out = f"{self.source}: {self.records} {what}"
         if self.notes:
             out += f" ({'; '.join(self.notes)})"
@@ -238,6 +240,30 @@ def pull_smoke(conn: psycopg.Connection, http: Http, wanted: list[date], etags: 
     return out, known
 
 
+def pull_temperature(conn: psycopg.Connection, team: Team, http: Http, first: date, last: date, redact) -> Pulled:
+    """The temperature at the team's fixes of the days first..last that have none yet."""
+    out = Pulled("temperature")
+    fixes = temperature.needed(conn, f"team:{team.id}", _midnight(first), _midnight(last) + timedelta(days=1))
+    conn.commit()  # no transaction stays open while Open-Meteo answers
+    requests, missing = temperature.plan(fixes), 0
+    for start, end, cells in requests:
+        inside = set(cells)
+        wanted = [f for f in fixes if temperature.cell(f.lon, f.lat) in inside and start <= utc_day(f.ts) <= end]
+        try:
+            rows, unknown = temperature.match(wanted, temperature.fetch(http, cells, start, end))
+            out.records += temperature.store(conn, rows)
+            conn.commit()
+            missing += unknown
+        except Exception as exc:
+            conn.rollback()
+            out.failures.append(f"{start.isoformat()} to {end.isoformat()}: {redact(str(exc))}")
+    if requests:
+        out.notes.append(f"{len(requests)} requests")
+    if missing:
+        out.notes.append(f"{missing} fixes with no value yet")
+    return out
+
+
 def _fire_client(team: Team, http: Http, secrets: Secrets, env: Mapping[str, str]) -> firms.Firms:
     name = team.environment["fire"]["map_key_env"]
     key = env.get(name)
@@ -287,6 +313,9 @@ def pull(conn: psycopg.Connection, team: Team, *, now: datetime, start: date | N
                 set_cursor(conn, SOURCE, SMOKE_CURSOR, json.dumps(state, sort_keys=True))
                 conn.commit()
             results.append(result)
+        if "temperature" in team.environment:  # no cursor: whatever fixes have none yet
+            first = start or today - timedelta(days=CATCH_UP)
+            results.append(pull_temperature(conn, team, http, first, end or today, secrets.redact))
     finally:
         if own:
             http.close()

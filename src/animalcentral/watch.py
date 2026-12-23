@@ -4,7 +4,7 @@ Each cycle pulls every configured feed since its cursor and imports what came th
 import (`import_inputs`), each feed as its own ops.ingest_run (source `team`, step `feed:<vendor>`). A feed's cursor
 moves only after its import has committed, so a failed pull or import is simply asked for again next cycle (the
 import is idempotent). A failing feed never stops the others. Then the team source is mapped and QC'd, the
-post-cycle steps run (fire and smoke near the animals, the alert rules, then ThingsBoard), and the tile views are
+post-cycle steps run (fire, smoke and temperature, the alert rules, then ThingsBoard), and the tile views are
 refreshed when new fixes arrived and the last refresh is at least `tiles_every` old.
 
 `--replay <folder>` swaps the vendor clients for files on disk (Replay), so the loop can be shown without accounts.
@@ -91,8 +91,8 @@ class Cycle:
 
 
 def environment(conn: psycopg.Connection, team: Team, cycle: Cycle) -> tuple[int, str]:
-    """Fetch the fire detections and smoke plumes around the team's animals (issue #22), before the alerts step so a
-    fire rule sees them. What came is stored even when a request fails; the step then fails, listing it, and the
+    """Fetch the fire detections, smoke plumes and fix temperatures around the team's animals (issue #22), before the
+    alerts step so fire and heat rules see them. What came is stored even when a request fails; the step then fails, listing it, and the
     source asks for the same days again next cycle. Only for a team file with [environment.<source>] tables."""
     results = env_data.pull(conn, team, now=cycle.started)
     line = "; ".join(r.line() for r in results)

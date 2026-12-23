@@ -41,7 +41,7 @@ create table if not exists ops.speed_limit (
 create table if not exists ops.alert_rule (
   study_uid text not null,                 -- team:<study id>
   rule_id text not null,
-  kind text not null,                      -- silence | geofence | stationary | battery | cluster | fire
+  kind text not null,                      -- silence | geofence | stationary | battery | cluster | fire | heat
   name text not null,
   severity text not null,                  -- info | warning | critical
   settings jsonb not null,                 -- the rule as the team file states it; a change re-evaluates it silently
@@ -206,6 +206,18 @@ create index if not exists event_study_idx on canonical.event (study_uid, deploy
 -- Rows flagged as copies of another row: few, and found by their partner's uid prefix (qc.RELEASE_SQL).
 create index if not exists event_dup_of_idx on canonical.event (dup_of text_pattern_ops) where dup_of is not null;
 create index if not exists study_footprint_idx on canonical.study using gist (footprint);
+
+-- The air temperature at a fix's place and time (Open-Meteo, 2 m; animalcentral.environment), for heat rules and the
+-- animal page. Per fix, so it goes with its fix; ts, lon and lat are the fix's as looked up, so a fix a re-import moved
+-- is looked up again.
+create table if not exists env.fix_temperature (
+  event_uid text primary key references canonical.event(uid) on delete cascade,
+  ts timestamptz not null,
+  lon double precision not null,
+  lat double precision not null,
+  temp_c double precision not null,
+  fetched_at timestamptz not null default now()
+);
 
 -- tiles: what Martin serves ---------------------------------------------------
 -- Web mercator ends at +/-85.06 degrees and ST_Transform fails on a vertex at +/-90, which would break a whole

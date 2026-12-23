@@ -1,12 +1,13 @@
 """Alerts (design §5): episodes computed from each deployment's history by the team file's [[alert]] rules.
 
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
-deployment window, with fixes after `now` left out, so the same data always gives the same episodes (for fire rules,
-the same data includes the fire detections and smoke plumes stored by animalcentral.environment). Geofence,
-stationary, cluster and fire rules leave out QC-flagged fixes, whose positions are not to be trusted (cluster rules use
-GPS fixes only: Argos error is larger than any useful cluster); silence and battery count them, since a class B fix is a
-poor position but still proof that the tag transmits (and a voltage reading is a voltage reading) (with 40% of
-turtle Argos fixes flagged B or Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily).
+deployment window, with fixes after `now` left out, so the same data always gives the same episodes (for fire and
+heat rules, the same data includes the detections, plumes and temperatures stored by animalcentral.environment).
+Geofence, stationary, cluster, fire and heat rules leave out QC-flagged fixes, whose positions are not to be trusted
+(cluster rules use GPS fixes only: Argos error is larger than any useful cluster); silence and battery count them,
+since a class B fix is a poor position but still proof that the tag transmits (and a voltage reading is a voltage
+reading) (with 40% of turtle Argos fixes flagged B or Z, ignoring them made the demo's 48 h rule fire on tags that
+were sending daily).
 Team data is small, so this runs in Python over every fix each time.
 
 evaluate() stores the episodes in ops.alert (one row per rule, deployment and opening time), deletes stored ones
@@ -53,6 +54,7 @@ class Fix:
     volts: float | None = None  # the main battery voltage with this fix, where reported (Lotek, Vectronic)
     sensor: str | None = None  # gps | argos | ...: cluster rules use GPS fixes only
     exposure: Exposure | None = None  # fire rules: the fire or smoke this fix was near (PostGIS decides, see _found)
+    temp_c: float | None = None  # the air temperature at the fix (Open-Meteo), where looked up: heat rules
 
 
 @dataclass(frozen=True)
@@ -295,9 +297,45 @@ def _fire(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> li
     return found
 
 
+def _heat(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> list[Episode]:
+    """The air temperature at the animal's fixes above above_c (only in `months`, if given) for at least `hours`. Opens
+    at the first fix of the run, is confirmed once the run is long enough, and closes at the next fix at or below the
+    threshold, or in a month the rule leaves out. Fixes with no temperature looked up yet are skipped."""
+    hours, found, run = timedelta(hours=rule.hours or 0), [], []
+
+    def season(f: Fix) -> bool:
+        return not rule.months or f.ts.astimezone(timezone.utc).month in rule.months
+
+    def episode(run: list[Fix], end: Fix | None) -> None:
+        confirmed = next((f for f in run if f.ts - run[0].ts >= hours), None)
+        if confirmed is None:
+            return
+        details = {"above_c": rule.above_c, "hours": rule.hours or 0, "temp_c": run[0].temp_c,
+                   "max_c": max(f.temp_c for f in run), "hours_above": round((run[-1].ts - run[0].ts) / H1, 2),
+                   "fixes": len(run), "confirmed_at": iso_z(confirmed.ts)}
+        if rule.months:
+            details["months"] = list(rule.months)
+        if end is None:
+            found.append(Episode(run[0].ts, run[0], details=details))
+        else:
+            why = f"back to {rule.above_c:g} °C or below" if season(end) else "outside the rule's months"
+            found.append(Episode(run[0].ts, run[0], end.ts, why, details))
+
+    for f in (f for f in fixes if f.temp_c is not None):
+        if f.temp_c > rule.above_c and season(f):
+            run.append(f)
+        elif run:
+            episode(run, f)
+            run = []
+    if run:
+        episode(run, None)
+    return found
+
+
+H1 = timedelta(hours=1)
 RULES: dict[str, Callable[[AlertRule, Deployment, list[Fix], datetime], list[Episode]]] = {
     "silence": _silence, "geofence": _geofence, "stationary": _stationary, "battery": _battery,
-    "cluster": _cluster, "fire": _fire}
+    "cluster": _cluster, "fire": _fire, "heat": _heat}
 # Rules about the tag rather than where the animal is: a QC-flagged position says nothing against them.
 COUNTS_FLAGGED = {"silence", "battery"}
 
@@ -329,9 +367,11 @@ FIXES_SQL = """
 select e.uid, e.deployment_uid, e.ts, ST_X(e.geom) as lon, ST_Y(e.geom) as lat, e.sensor_type as sensor,
        cardinality(e.qc_flags) > 0 as flagged, (r.payload #>> '{row,extras,main_v}')::float8 as volts,
        array(select r.rule_id from ops.alert_rule r
-             where r.study_uid = e.study_uid and r.area is not null and ST_Covers(r.area, e.geom)) as inside
+             where r.study_uid = e.study_uid and r.area is not null and ST_Covers(r.area, e.geom)) as inside,
+       t.temp_c
 from canonical.event e
 left join raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id
+left join env.fix_temperature t on t.event_uid = e.uid and t.ts = e.ts
 where e.study_uid = %s and e.sensor_type not in ('acoustic', 'deployment')
 """
 # The fixes of the study near a fire or under smoke, for one fire rule: the nearest detection of at least
@@ -397,6 +437,10 @@ def message(rule: AlertRule, d: Deployment, ep: Episode) -> str:
         if e.smoke:
             parts.append(f"under {e.smoke} smoke (NOAA HMS, {_utc(e.smoke_start)} to {_utc(e.smoke_end)})")
         return f"{d.animal}: {' and '.join(parts)}"
+    if rule.kind == "heat":
+        x = ep.details
+        return (f"{d.animal}: air temperature above {rule.above_c:g} °C at its fixes for {x['hours_above']:g} h "
+                f"(up to {x['max_c']:.1f} °C)")
     return (f"{d.animal} has stayed within {rule.radius_m:g} m for {rule.hours:g} h or more (possible mortality or "
             "a shed tag)")
 
@@ -453,7 +497,7 @@ def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
         for d in team.deployments:
             uid = deployment_uid(team.key(d))
             fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"], r["volts"],
-                         r["sensor"], near.get(r["uid"])) for r in by_dep.get(uid, ())]
+                         r["sensor"], near.get(r["uid"]), r["temp_c"]) for r in by_dep.get(uid, ())]
             for ep in episodes(rule, d, fixes, now):
                 found[(rule.id, uid, ep.opened_at)] = (rule, d, ep)
     return found

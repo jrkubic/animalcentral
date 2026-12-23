@@ -306,6 +306,77 @@ def test_a_fire_rule_leaves_out_flagged_fixes_and_other_animals(db, exposed):
     assert first["opened_at"] == T0 + 2 * H
 
 
+# --- temperature and the heat rule ---------------------------------------------------------------------------------
+
+TEMPERATURE = "\n[environment.temperature]\n"
+JULY = datetime(2024, 7, 1, tzinfo=UTC)
+
+
+@pytest.mark.db
+def test_fixes_without_a_temperature_are_looked_up_once(db, make_team, httpx_mock):
+    import json
+    team = make_team(TEMPERATURE)
+    seed(db, team, "M-01", (JULY + 6 * H, -91.81, 47.94), (JULY + 6.5 * H, -91.79, 47.86))
+    answer = (FIXTURES / "open-meteo-1place.json").read_text(encoding="utf-8")
+    temps = json.loads(answer)["hourly"]["temperature_2m"]
+    httpx_mock.add_response(text=answer)
+    (result,) = env_data.pull(db, team, now=NOW, start=date(2024, 7, 1), end=date(2024, 7, 1), http=http())
+    assert result.line() == "temperature: 2 fixes (1 requests)"
+    request = httpx_mock.get_request()
+    assert (request.url.params["latitude"], request.url.params["start_date"]) == ("47.9", "2024-07-01")
+    rows = db.execute("select temp_c from env.fix_temperature order by ts").fetchall()
+    assert [r["temp_c"] for r in rows] == [temps[6], pytest.approx((temps[6] + temps[7]) / 2)]
+    # nothing left to look up: no request (pytest-httpx fails on an unexpected one)
+    (again,) = env_data.pull(db, team, now=NOW, start=date(2024, 7, 1), end=date(2024, 7, 1), http=http())
+    assert again.line() == "temperature: 0 fixes"
+    # a fix a re-import moved is looked up again
+    db.execute("update canonical.event set geom = 'SRID=4326;POINT(-91.7 47.9)' where ts = %s", (JULY + 6 * H,))
+    db.commit()
+    httpx_mock.add_response(text=answer)
+    (moved,) = env_data.pull(db, team, now=NOW, start=date(2024, 7, 1), end=date(2024, 7, 1), http=http())
+    assert moved.records == 1
+
+
+@pytest.mark.db
+def test_a_failed_temperature_request_is_listed(db, make_team, httpx_mock):
+    team = make_team(TEMPERATURE)
+    seed(db, team, "M-01", (JULY + 6 * H, -91.81, 47.94))
+    httpx_mock.add_response(status_code=400, json={"error": True, "reason": "Parameter 'start_date' is out of range"})
+    (result,) = env_data.pull(db, team, now=NOW, start=date(2024, 7, 1), http=http())
+    assert result.records == 0 and len(result.failures) == 1 and "out of range" in result.failures[0]
+
+
+def temps(db, animal, by_hour):
+    """Fixes of one animal, an hour apart from JULY, with their looked-up temperatures."""
+    team = by_hour["team"]
+    seed(db, team, animal, *[(JULY + h * H, -91.8, 47.9) for h in by_hour["values"]])
+    for h, t in by_hour["values"].items():
+        db.execute("insert into env.fix_temperature (event_uid, ts, lon, lat, temp_c) values (%s, %s, -91.8, 47.9, %s)",
+                   (f"team:{animal}:{(JULY + h * H).isoformat()}", JULY + h * H, t))
+    db.commit()
+
+
+@pytest.mark.db
+def test_a_heat_rule_opens_after_enough_hours_above_the_threshold(db, make_team):
+    team = make_team(TEMPERATURE, '\n[[alert]]\nid = "hot"\nkind = "heat"\nabove_c = 14\nhours = 2\n')
+    temps(db, "M-01", {"team": team, "values": {0: 12.0, 1: 15.0, 2: 16.0, 3: 17.0, 4: 13.0, 5: 18.0, 6: 19.0}})
+    alerts.evaluate(db, team, JULY + 100 * H)
+    (row,) = db.execute("select * from ops.alert").fetchall()  # hours 5-6 are only 1 h above: not yet
+    assert (row["opened_at"], row["closed_at"], row["close_reason"]) == (JULY + H, JULY + 4 * H,
+                                                                         "back to 14 °C or below")
+    assert row["message"] == "M-01: air temperature above 14 °C at its fixes for 2 h (up to 17.0 °C)"
+    assert row["details"] == {"above_c": 14.0, "hours": 2.0, "temp_c": 15.0, "max_c": 17.0, "hours_above": 2.0,
+                              "fixes": 3, "confirmed_at": "2024-07-01T03:00:00Z"}
+
+
+@pytest.mark.db
+def test_a_heat_rule_keeps_to_its_months(db, make_team):
+    team = make_team(TEMPERATURE, '\n[[alert]]\nkind = "heat"\nabove_c = 14\nmonths = [8]\n')
+    temps(db, "M-01", {"team": team, "values": {0: 20.0, 1: 21.0}})
+    alerts.evaluate(db, team, JULY + 100 * H)
+    assert db.execute("select count(*) as n from ops.alert").fetchone()["n"] == 0  # July: out of season
+
+
 # --- watch and the command line ------------------------------------------------------------------------------------
 
 @pytest.mark.db

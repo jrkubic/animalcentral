@@ -1,11 +1,11 @@
 """Environmental data (issue #22) without a database: reading FIRMS and HMS answers, and where and when to ask."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 from animalcentral import environment as env_data
-from animalcentral.environment import firms, hms
+from animalcentral.environment import firms, hms, temperature
 
 FIXTURES = Path(__file__).parent / "fixtures" / "environment"
 UTC = timezone.utc
@@ -121,6 +121,57 @@ def test_hms_times_are_day_of_year_utc():
     assert hms._when("2025227 1200UTC", date(2025, 8, 15)) == datetime(2025, 8, 15, 12, tzinfo=UTC)
     assert hms._when("2026001 0005UTC", date(2026, 1, 1)) == datetime(2026, 1, 1, 0, 5, tzinfo=UTC)
     assert hms._when("noon", date(2025, 8, 15)) is None and hms._when(None, date(2025, 8, 15)) is None
+
+
+def test_fixes_are_looked_up_by_cell_and_by_runs_of_days():
+    t = datetime(2024, 7, 1, 6, tzinfo=UTC)
+    fixes = [temperature.Needed("a", t, -91.81, 47.94), temperature.Needed("b", t + timedelta(days=1), -91.79, 47.86),
+             temperature.Needed("c", t + timedelta(days=20), -91.8, 47.9),  # same cell, three weeks on: its own range
+             temperature.Needed("d", t, -92.04, 48.12)]
+    assert temperature.cell(-91.81, 47.94) == (-91.8, 47.9) and temperature.cell(-91.79, 47.86) == (-91.8, 47.9)
+    assert temperature.plan(fixes) == [
+        (date(2024, 7, 1), date(2024, 7, 1), [(-92.0, 48.1)]),
+        (date(2024, 7, 1), date(2024, 7, 2), [(-91.8, 47.9)]),
+        (date(2024, 7, 21), date(2024, 7, 21), [(-91.8, 47.9)])]
+    many = [temperature.Needed(str(i), t, -100 + i, 40.0) for i in range(temperature.PLACES + 3)]
+    assert [len(cells) for *_, cells in temperature.plan(many)] == [temperature.PLACES, 3]
+
+
+def test_a_fix_gets_the_temperature_between_the_hours_either_side():
+    t0 = datetime(2024, 7, 1, tzinfo=UTC)
+    series = ([t0, t0 + timedelta(hours=1), t0 + timedelta(hours=2)], [10.0, 12.0, None])
+    assert temperature.at(series, t0) == 10.0
+    assert temperature.at(series, t0 + timedelta(minutes=45)) == pytest.approx(11.5)
+    assert temperature.at(series, t0 + timedelta(minutes=90)) is None  # next to a missing hour
+    assert temperature.at(series, t0 - timedelta(minutes=1)) is None
+    assert temperature.at(series, t0 + timedelta(hours=3)) is None
+
+
+def test_open_meteo_answers_for_one_place_and_for_several(httpx_mock):
+    from animalcentral.http import Http
+    http = Http(sleep=lambda s: None, retries=0)
+    httpx_mock.add_response(text=read("open-meteo-2places.json"))
+    found = temperature.fetch(http, [(-91.8, 47.9), (-92.0, 48.1)], date(2024, 7, 1), date(2024, 7, 1))
+    request = httpx_mock.get_request()
+    assert request.url.params["latitude"] == "47.9,48.1" and request.url.params["longitude"] == "-91.8,-92.0"
+    assert request.url.params["hourly"] == "temperature_2m" and request.url.params["timezone"] == "GMT"
+    times, temps = found[(-92.0, 48.1)]
+    assert times[0] == datetime(2024, 7, 1, tzinfo=UTC) and len(times) == 24 and temps[:2] == [18.9, 16.8]
+    httpx_mock.add_response(text=read("open-meteo-1place.json"))
+    one = temperature.fetch(http, [(-91.8, 47.9)], date(2024, 7, 1), date(2024, 7, 1))
+    assert one[(-91.8, 47.9)][1][:2] == [19.3, 18.1]
+
+
+def test_open_meteo_errors_are_clear(httpx_mock):
+    from animalcentral.http import Http
+    http = Http(sleep=lambda s: None, retries=0)
+    httpx_mock.add_response(status_code=400, json={"error": True, "reason": "Latitude must be in range of -90 to 90°."})
+    with pytest.raises(temperature.TemperatureError, match="Open-Meteo refused 2024-07-01..2024-07-01 for 1 places: "
+                                                           ".*Latitude must be in range"):
+        temperature.fetch(http, [(0.0, 0.0)], date(2024, 7, 1), date(2024, 7, 1))
+    httpx_mock.add_response(text=read("open-meteo-1place.json"))
+    with pytest.raises(temperature.TemperatureError, match="answered 1 places for 2"):
+        temperature.fetch(http, [(0.0, 0.0), (1.0, 1.0)], date(2024, 7, 1), date(2024, 7, 1))
 
 
 def test_hms_urls_are_by_year_and_month():

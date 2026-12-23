@@ -43,6 +43,7 @@ ALERT_SETTINGS = {
     "battery": {"below_v": True, "readings": False},
     "cluster": {"radius_m": True, "window_hours": True, "min_fixes": False, "min_hours": False},
     "fire": {"distance_km": False, "smoke": False, "hours": False, "min_confidence": False},
+    "heat": {"above_c": True, "hours": False, "months": False},
 }
 BATTERY_READINGS = 3  # low readings in a row before a battery alert opens (and good ones before it closes)
 CLUSTER_MIN_FIXES = 2  # fixes before a cluster counts: one fix is a position, two at one place are a stay
@@ -55,6 +56,7 @@ CONFIDENCES = ("low", "nominal", "high")  # FIRMS detection confidence (MODIS pe
 ENVIRONMENT_SETTINGS = {
     "fire": {"map_key_env": True, "satellites": False, "margin_km": False},  # NASA FIRMS active fires
     "smoke": {},  # NOAA HMS smoke plumes: no key
+    "temperature": {},  # Open-Meteo air temperature at each fix: no key
 }
 FIRE_SATELLITES = ("VIIRS_NOAA20", "VIIRS_NOAA21", "VIIRS_SNPP", "MODIS")  # FIRMS sources, without _NRT or _SP
 # Suomi NPP has sent no detections since 2026-11-12, so the default is the two NOAA satellites.
@@ -97,12 +99,13 @@ class Deployment:
 class AlertRule:
     """One [[alert]] table. Kind-specific settings are None for the other kinds."""
     id: str  # the table's id, else "<kind>-<n>" (n: its place among the [[alert]] tables, from 1)
-    kind: str  # silence | geofence | stationary | battery | cluster | fire
+    kind: str  # silence | geofence | stationary | battery | cluster | fire | heat
     name: str
     severity: str  # info | warning | critical
     animals: tuple[str, ...] = ()  # only these animals, or
     species: tuple[str, ...] = ()  # only these species; neither: every deployment
-    hours: float | None = None  # silence, stationary; fire: how far apart in time a fix and a fire or plume may be
+    hours: float | None = None  # silence, stationary; fire: how far apart in time a fix and a fire or plume may be;
+    # heat: how long above above_c before it counts
     radius_m: float | None = None  # stationary, cluster
     on: str | None = None  # geofence: enter | exit
     area_wkt: str | None = None  # geofence: POLYGON or MULTIPOLYGON, lon/lat
@@ -115,6 +118,8 @@ class AlertRule:
     distance_km: float | None = None  # fire: a detection this close to a fix
     smoke: str | None = None  # fire: a plume at least this dense over a fix (SMOKE_DENSITIES)
     min_confidence: str | None = None  # fire: detections of at least this confidence (CONFIDENCES)
+    above_c: float | None = None  # heat: the air temperature an alert opens above, °C
+    months: tuple[int, ...] = ()  # heat: only fixes in these months (UTC), 1-12; none: all year
 
     def applies(self, d: Deployment) -> bool:
         if self.animals:
@@ -129,7 +134,8 @@ class AlertRule:
             "area": self.area_wkt, "area_name": self.area_name, "below_v": self.below_v,
             "readings": self.readings, "window_hours": self.window_hours, "min_fixes": self.min_fixes,
             "min_hours": self.min_hours, "distance_km": self.distance_km, "smoke": self.smoke,
-            "min_confidence": self.min_confidence}.items() if v not in (None, [])}
+            "min_confidence": self.min_confidence, "above_c": self.above_c,
+            "months": list(self.months)}.items() if v not in (None, [])}
 
 
 @dataclass
@@ -433,6 +439,21 @@ def _fire(table: dict, where: str, environment: dict[str, dict[str, Any]]) -> di
     return rule
 
 
+def _heat(table: dict, where: str, environment: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A heat rule's threshold (any temperature: a winter rule's can be below zero) and months."""
+    if "temperature" not in environment:
+        raise TeamError(f"{where}: a heat rule needs an [environment.temperature] table, which fetches the data")
+    try:
+        above = _number(table["above_c"])
+    except (TypeError, ValueError):
+        raise TeamError(f"{where}: above_c must be a temperature in °C, got {table['above_c']!r}") from None
+    months = table.get("months", [])
+    if not isinstance(months, list) or not all(isinstance(m, int) and not isinstance(m, bool) and 1 <= m <= 12
+                                               for m in months) or ("months" in table and not months):
+        raise TeamError(f"{where}: months must be a list of month numbers, 1 to 12, such as months = [6, 7, 8]")
+    return {"above_c": above, "months": tuple(sorted(set(months)))}
+
+
 def _alert(table: Any, n: int, deployments: list[Deployment], base: Path,
            environment: dict[str, dict[str, Any]]) -> AlertRule:
     if not isinstance(table, dict):
@@ -470,6 +491,8 @@ def _alert(table: Any, n: int, deployments: list[Deployment], base: Path,
         rule["min_fixes"] = _whole(table, "min_fixes", where, CLUSTER_MIN_FIXES, 2)
     if kind == "fire":
         rule.update(_fire(table, where, environment))
+    if kind == "heat":
+        rule.update(_heat(table, where, environment))
     if kind == "geofence":
         if table["on"] not in ("enter", "exit"):
             raise TeamError(f'{where}: on must be "enter" or "exit", got {table["on"]!r}')

@@ -426,6 +426,7 @@ function historyRows(fixes) {
   return fixes.slice(-HISTORY_ROWS).reverse().map((f) => `<tr class="${esc(f.qc_flags.length ? "flagged" : "")}">` +
     `<td>${esc(fmtTs(f.ts).replace(" UTC", ""))}</td><td>${esc(f.lat.toFixed(3))}, ${esc(f.lon.toFixed(3))}</td>` +
     `<td>${esc(f.loc_quality)}</td><td>${esc(f.battery_v === null ? "" : f.battery_v.toFixed(2))}</td>` +
+    `<td>${esc(f.temp_c === null ? "" : f.temp_c.toFixed(1))}</td>` +
     `<td>${esc(f.qc_flags.join(", "))}</td></tr>`).join("");
 }
 
@@ -448,7 +449,8 @@ function animalHtml(t, fixes) {
     <div class="replay"><button type="button" data-replay="play" aria-label="Play">&#9654;</button>
       <input type="range" data-replay="slider" min="0" max="0" value="0"><span data-replay="at"></span></div>
     <h3>Fix history <span class="sub">(newest ${esc(shown)} of ${esc(fixes.length)})</span></h3>
-    <table class="history"><thead><tr><th>UTC</th><th>Position</th><th>Class</th><th>V</th><th>QC</th></tr></thead>
+    <table class="history"><thead><tr><th>UTC</th><th>Position</th><th>Class</th><th>V</th>
+      <th title="Air temperature at the fix (Open-Meteo, 2 m)">°C</th><th>QC</th></tr></thead>
     <tbody>${historyRows(fixes)}</tbody></table>`;
 }
 

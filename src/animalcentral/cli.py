@@ -407,8 +407,8 @@ def environment_cmd(
         typer.secho(f"{team_file}: {exc}", fg="red", err=True)
         raise typer.Exit(2)
     if not team.environment:
-        typer.secho(f"{team_file} has no [environment.<source>] tables: nothing to fetch (see README, Fire and smoke)",
-                    fg="red", err=True)
+        typer.secho(f"{team_file} has no [environment.<source>] tables: nothing to fetch (see README, Fire, smoke and "
+                    "temperature)", fg="red", err=True)
         raise typer.Exit(2)
 
     def fetch(run_id: int, skips: Skips) -> tuple[int, int]:

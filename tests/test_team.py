@@ -307,7 +307,7 @@ def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
 
 @pytest.mark.parametrize("rule, message", [
     ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery, cluster, "
-                          "fire)"),
+                          "fire, heat)"),
     ('kind = "cluster"\nradius_m = 200', "alert 1 (cluster-1): missing window_hours"),
     ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_fixes = 1', "min_fixes must be a whole number of 2"),
     ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_hours = 0', "min_hours must be a number above 0"),
@@ -379,7 +379,8 @@ def test_environment_tables_are_read_with_their_defaults(tmp_path):
     (('map_key_env = "FIRMS_MAP_KEY"', 'map_key = "abc"'), "[environment.fire]: unknown setting map_key"),
     (('[environment.smoke]', '[environment.smoke]\nkey_env = "X"'), "[environment.smoke]: unknown setting key_env (it "
                                                                     "takes none"),
-    (('[environment.smoke]', '[environment.snow]'), "[environment.snow]: unknown source (one of fire, smoke)"),
+    (('[environment.smoke]', '[environment.snow]'),
+     "[environment.snow]: unknown source (one of fire, smoke, temperature)"),
     (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nsatellites = ["VIIRS_SNPP_NRT"]'), "satellites must be a list of"),
     (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nsatellites = []'), "satellites must be a list of"),
     (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nmargin_km = 0'), "margin_km must be a number above 0"),
@@ -413,6 +414,29 @@ def test_a_fire_rule_is_read_with_its_defaults(tmp_path):
     ('kind = "fire"\ndistance_km = 10\nradius_m = 5', ENVIRONMENT, "unknown setting radius_m (a fire rule takes"),
 ])
 def test_fire_rule_validation_errors_are_clear(tmp_path, rule, environment, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, GOOD + environment + "\n[[alert]]\n" + rule + "\n"))
+    assert message in str(exc.value)
+
+
+def test_a_heat_rule_is_read(tmp_path):
+    text = GOOD + "\n[environment.temperature]\n" + '\n[[alert]]\nkind = "heat"\nabove_c = 14\nhours = 6\n' \
+        'months = [9, 5, 6, 7, 8]\n\n[[alert]]\nkind = "heat"\nabove_c = -5\n'
+    summer, winter = load_team(write(tmp_path, text)).alerts
+    assert (summer.above_c, summer.hours, summer.months) == (14.0, 6.0, (5, 6, 7, 8, 9))
+    assert (winter.above_c, winter.hours, winter.months) == (-5.0, None, ())
+    assert winter.settings() == {"kind": "heat", "name": "heat-2", "severity": "warning", "above_c": -5.0}
+
+
+@pytest.mark.parametrize("rule, environment, message", [
+    ('kind = "heat"\nabove_c = 14', "", "a heat rule needs an [environment.temperature] table"),
+    ('kind = "heat"', "\n[environment.temperature]\n", "alert 1 (heat-1): missing above_c"),
+    ('kind = "heat"\nabove_c = "hot"', "\n[environment.temperature]\n", "above_c must be a temperature in °C"),
+    ('kind = "heat"\nabove_c = 14\nmonths = [0, 7]', "\n[environment.temperature]\n", "months must be a list of month"),
+    ('kind = "heat"\nabove_c = 14\nmonths = []', "\n[environment.temperature]\n", "months must be a list of month"),
+    ('kind = "heat"\nabove_c = 14\nhours = 0', "\n[environment.temperature]\n", "hours must be a number above 0"),
+])
+def test_heat_rule_validation_errors_are_clear(tmp_path, rule, environment, message):
     with pytest.raises(TeamError) as exc:
         load_team(write(tmp_path, GOOD + environment + "\n[[alert]]\n" + rule + "\n"))
     assert message in str(exc.value)
