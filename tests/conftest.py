@@ -13,7 +13,7 @@ TEST_URL = os.environ.get(
 TABLES = (
     "raw.record, raw.mapping_error, canonical.event, canonical.deployment, canonical.tag, "
     "canonical.individual, canonical.study, ops.ingest_run, ops.cursor, ops.accepted_license, ops.speed_limit, "
-    "ops.alert, ops.alert_rule, ops.sink_event"
+    "ops.alert, ops.alert_rule, ops.sink_event, env.fire, env.smoke"
 )
 
 
@@ -25,7 +25,7 @@ def _schema_conn():
         if os.environ.get("REQUIRE_DB"):
             raise
         pytest.skip("test database not running: docker compose up -d db")
-    conn.execute("drop schema if exists raw, canonical, ops, tiles cascade")
+    conn.execute("drop schema if exists raw, canonical, ops, tiles, env cascade")
     conn.commit()
     apply_schema(conn)
     yield conn

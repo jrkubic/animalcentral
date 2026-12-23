@@ -1,9 +1,9 @@
 """A team's project file: one study and the deployments of its own tags (design §2).
 
-[study], [[deployment]], [feeds.<vendor>], [[alert]], [notify] and [thingsboard] are read and validated here. A feed
-table, like [thingsboard], names the environment variables that hold its credentials, never the credentials
-themselves. Alert rules are evaluated by animalcentral.alerts; a geofence area given as a GeoJSON file is read here,
-relative to the team file, and kept as WKT.
+[study], [[deployment]], [feeds.<vendor>], [environment.<source>], [[alert]], [notify] and [thingsboard] are read and
+validated here. A feed table, like [thingsboard] and [environment.fire], names the environment variables that hold
+its credentials, never the credentials themselves. Alert rules are evaluated by animalcentral.alerts; a geofence
+area given as a GeoJSON file is read here, relative to the team file, and kept as WKT.
 """
 from __future__ import annotations
 
@@ -42,9 +42,24 @@ ALERT_SETTINGS = {
     "stationary": {"radius_m": True, "hours": True},
     "battery": {"below_v": True, "readings": False},
     "cluster": {"radius_m": True, "window_hours": True, "min_fixes": False, "min_hours": False},
+    "fire": {"distance_km": False, "smoke": False, "hours": False, "min_confidence": False},
 }
 BATTERY_READINGS = 3  # low readings in a row before a battery alert opens (and good ones before it closes)
 CLUSTER_MIN_FIXES = 2  # fixes before a cluster counts: one fix is a position, two at one place are a stay
+# Fire rules: how far apart in time a fix and a detection (or plume) may be. A burning fire is seen again at each
+# satellite pass (VIIRS on NOAA-20 and NOAA-21: about four a day), so 24 h rarely closes an alert between passes.
+FIRE_HOURS = 24.0
+SMOKE_DENSITIES = ("light", "medium", "heavy")  # NOAA HMS plume densities, thinnest first
+CONFIDENCES = ("low", "nominal", "high")  # FIRMS detection confidence (MODIS percentages are mapped onto these)
+# What each [environment.<source>] table takes: setting -> required (environment.py pulls them).
+ENVIRONMENT_SETTINGS = {
+    "fire": {"map_key_env": True, "satellites": False, "margin_km": False},  # NASA FIRMS active fires
+    "smoke": {},  # NOAA HMS smoke plumes: no key
+}
+FIRE_SATELLITES = ("VIIRS_NOAA20", "VIIRS_NOAA21", "VIIRS_SNPP", "MODIS")  # FIRMS sources, without _NRT or _SP
+# Suomi NPP has sent no detections since 2026-11-12, so the default is the two NOAA satellites.
+DEFAULT_FIRE_SATELLITES = ("VIIRS_NOAA20", "VIIRS_NOAA21")
+FIRE_MARGIN_KM = 50.0  # how far around the animals' fixes fires are fetched (at least the widest fire rule)
 ALERT_COMMON = ("kind", "id", "name", "severity", "animals", "species")
 NOTIFY_SETTINGS = ("webhook_url", "webhook_url_env", "map_url")
 THINGSBOARD_SETTINGS = ("url", "api_key_env", "username_env", "password_env", "prune_after_days", "device_limit")
@@ -82,12 +97,12 @@ class Deployment:
 class AlertRule:
     """One [[alert]] table. Kind-specific settings are None for the other kinds."""
     id: str  # the table's id, else "<kind>-<n>" (n: its place among the [[alert]] tables, from 1)
-    kind: str  # silence | geofence | stationary | battery | cluster
+    kind: str  # silence | geofence | stationary | battery | cluster | fire
     name: str
     severity: str  # info | warning | critical
     animals: tuple[str, ...] = ()  # only these animals, or
     species: tuple[str, ...] = ()  # only these species; neither: every deployment
-    hours: float | None = None  # silence, stationary
+    hours: float | None = None  # silence, stationary; fire: how far apart in time a fix and a fire or plume may be
     radius_m: float | None = None  # stationary, cluster
     on: str | None = None  # geofence: enter | exit
     area_wkt: str | None = None  # geofence: POLYGON or MULTIPOLYGON, lon/lat
@@ -97,6 +112,9 @@ class AlertRule:
     window_hours: float | None = None  # cluster: how long the animal can be away and still return to the cluster
     min_fixes: int | None = None  # cluster: fixes before it counts (CLUSTER_MIN_FIXES by default)
     min_hours: float | None = None  # cluster: time on site before it counts (none by default)
+    distance_km: float | None = None  # fire: a detection this close to a fix
+    smoke: str | None = None  # fire: a plume at least this dense over a fix (SMOKE_DENSITIES)
+    min_confidence: str | None = None  # fire: detections of at least this confidence (CONFIDENCES)
 
     def applies(self, d: Deployment) -> bool:
         if self.animals:
@@ -110,7 +128,8 @@ class AlertRule:
             "species": list(self.species), "hours": self.hours, "radius_m": self.radius_m, "on": self.on,
             "area": self.area_wkt, "area_name": self.area_name, "below_v": self.below_v,
             "readings": self.readings, "window_hours": self.window_hours, "min_fixes": self.min_fixes,
-            "min_hours": self.min_hours}.items() if v not in (None, [])}
+            "min_hours": self.min_hours, "distance_km": self.distance_km, "smoke": self.smoke,
+            "min_confidence": self.min_confidence}.items() if v not in (None, [])}
 
 
 @dataclass
@@ -121,6 +140,7 @@ class Team:
     alerts: list[AlertRule] = field(default_factory=list)
     notify: dict[str, str] = field(default_factory=dict)  # [notify]: webhook_url or webhook_url_env, map_url
     thingsboard: dict[str, Any] = field(default_factory=dict)  # [thingsboard]; empty: no ThingsBoard sink
+    environment: dict[str, dict[str, Any]] = field(default_factory=dict)  # source -> settings, [environment.<source>]
 
     def __post_init__(self) -> None:
         self._by_tag: dict[tuple[str, str], list[Deployment]] = {}
@@ -387,7 +407,34 @@ def _names(table: dict, name: str, where: str, known: set[str], what: str) -> tu
     return tuple(value)
 
 
-def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> AlertRule:
+def _choice(table: dict, name: str, where: str, choices: tuple[str, ...]) -> str:
+    value = table[name]
+    if value not in choices:
+        raise TeamError(f"{where}: {name} must be one of {', '.join(choices)}, got {value!r}")
+    return value
+
+
+def _fire(table: dict, where: str, environment: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """A fire rule's settings beyond the numbers: a fire distance, a smoke density, or both, each needing the
+    [environment.<source>] table that pulls its data (a rule without one would never open)."""
+    if "distance_km" not in table and "smoke" not in table:
+        raise TeamError(f"{where}: give distance_km (a fire this close), smoke (a plume this dense), or both")
+    for name, source in (("distance_km", "fire"), ("smoke", "smoke")):
+        if name in table and source not in environment:
+            raise TeamError(f"{where}: {name} needs an [environment.{source}] table, which fetches the data")
+    rule: dict[str, Any] = {"hours": FIRE_HOURS} if "hours" not in table else {}
+    if "smoke" in table:
+        rule["smoke"] = _choice(table, "smoke", where, SMOKE_DENSITIES)
+    if "distance_km" in table:
+        rule["min_confidence"] = _choice(table, "min_confidence", where, CONFIDENCES) if "min_confidence" in table \
+            else "nominal"
+    elif "min_confidence" in table:
+        raise TeamError(f"{where}: min_confidence is about fire detections: give distance_km too")
+    return rule
+
+
+def _alert(table: Any, n: int, deployments: list[Deployment], base: Path,
+           environment: dict[str, dict[str, Any]]) -> AlertRule:
     if not isinstance(table, dict):
         raise TeamError(f"alert {n}: must be an [[alert]] table")
     if "kind" not in table:
@@ -415,12 +462,14 @@ def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> Ale
     animals = _names(table, "animals", where, {d.animal for d in deployments}, "an animal")
     species = _names(table, "species", where, {d.species for d in deployments}, "the species of an animal")
     rule: dict[str, Any] = {name: _positive(table, name, where)
-                            for name in ("hours", "radius_m", "below_v", "window_hours", "min_hours")
+                            for name in ("hours", "radius_m", "below_v", "window_hours", "min_hours", "distance_km")
                             if settings.get(name) or name in table}
     if kind == "battery":
         rule["readings"] = _whole(table, "readings", where, BATTERY_READINGS, 1)
     if kind == "cluster":
         rule["min_fixes"] = _whole(table, "min_fixes", where, CLUSTER_MIN_FIXES, 2)
+    if kind == "fire":
+        rule.update(_fire(table, where, environment))
     if kind == "geofence":
         if table["on"] not in ("enter", "exit"):
             raise TeamError(f'{where}: on must be "enter" or "exit", got {table["on"]!r}')
@@ -434,14 +483,15 @@ def _alert(table: Any, n: int, deployments: list[Deployment], base: Path) -> Ale
     return AlertRule(rule_id, kind, name, severity, animals, species, **rule)
 
 
-def _alerts(tables: Any, deployments: list[Deployment], base: Path) -> list[AlertRule]:
+def _alerts(tables: Any, deployments: list[Deployment], base: Path, environment: dict[str, dict[str, Any]]
+            ) -> list[AlertRule]:
     if tables is None:
         return []
     if not isinstance(tables, list):
         raise TeamError("alerts must be [[alert]] tables")
     rules, seen = [], set()
     for n, table in enumerate(tables, start=1):
-        rule = _alert(table, n, deployments, base)
+        rule = _alert(table, n, deployments, base, environment)
         if rule.id in seen:
             raise TeamError(f"alert {n}: id {rule.id!r} is used twice (an id names one rule's alerts)")
         seen.add(rule.id)
@@ -514,6 +564,44 @@ def _thingsboard(table: Any) -> dict[str, Any]:
     return found
 
 
+def _environment(tables: Any) -> dict[str, dict[str, Any]]:
+    """[environment.<source>] tables: the environmental data `watch` and `environment` fetch around the team's animals
+    (animalcentral.environment). A key is named by an environment variable, never given; values are not echoed."""
+    if tables is None:
+        return {}
+    if not isinstance(tables, dict) or not all(isinstance(t, dict) for t in tables.values()):
+        raise TeamError("environment must be [environment.<source>] tables")
+    found: dict[str, dict[str, Any]] = {}
+    for source, table in tables.items():
+        where = f"[environment.{source}]"
+        if source not in ENVIRONMENT_SETTINGS:
+            raise TeamError(f"{where}: unknown source (one of {', '.join(ENVIRONMENT_SETTINGS)})")
+        settings = ENVIRONMENT_SETTINGS[source]
+        for name in table:
+            if name not in settings:
+                expected = f"expected {', '.join(settings)}" if settings else "it takes none"
+                raise TeamError(f"{where}: unknown setting {name} ({expected}; keys go in environment variables "
+                                "named by the *_env settings)")
+        missing = [name for name, required in settings.items() if required and name not in table]
+        if missing:
+            raise TeamError(f"{where}: missing {missing[0]}")
+        out: dict[str, Any] = {}
+        if "map_key_env" in table:
+            value = table["map_key_env"]
+            if not isinstance(value, str) or not ENV_NAME.match(value):
+                raise TeamError(f"{where}: map_key_env must name an environment variable (capitals, digits and _), "
+                                "not hold the key itself")
+            out["map_key_env"] = value
+        if source == "fire":
+            satellites = table.get("satellites", list(DEFAULT_FIRE_SATELLITES))
+            if not isinstance(satellites, list) or not satellites or any(s not in FIRE_SATELLITES for s in satellites):
+                raise TeamError(f"{where}: satellites must be a list of {', '.join(FIRE_SATELLITES)}")
+            out["satellites"] = list(dict.fromkeys(satellites))
+            out["margin_km"] = _positive(table, "margin_km", where) if "margin_km" in table else FIRE_MARGIN_KM
+        found[source] = out
+    return found
+
+
 def load_team(path: str | Path) -> Team:
     try:
         data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
@@ -525,6 +613,7 @@ def load_team(path: str | Path) -> Team:
         raise TeamError("deployments must be [[deployment]] tables")
     deployments = [_deployment(t, n) for n, t in enumerate(tables, start=1)]
     _check_overlaps(deployments)
+    environment = _environment(data.get("environment"))
     return Team(study, deployments, _feeds(data.get("feeds")),
-                _alerts(data.get("alert"), deployments, Path(path).parent), _notify(data.get("notify")),
-                _thingsboard(data.get("thingsboard")))
+                _alerts(data.get("alert"), deployments, Path(path).parent, environment), _notify(data.get("notify")),
+                _thingsboard(data.get("thingsboard")), environment)

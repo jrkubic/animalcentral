@@ -3,6 +3,7 @@ create schema if not exists raw;
 create schema if not exists canonical;
 create schema if not exists ops;
 create schema if not exists tiles;
+create schema if not exists env;
 
 -- ops: run bookkeeping -------------------------------------------------------
 create table if not exists ops.ingest_run (
@@ -40,7 +41,7 @@ create table if not exists ops.speed_limit (
 create table if not exists ops.alert_rule (
   study_uid text not null,                 -- team:<study id>
   rule_id text not null,
-  kind text not null,                      -- silence | geofence | stationary | battery | cluster
+  kind text not null,                      -- silence | geofence | stationary | battery | cluster | fire
   name text not null,
   severity text not null,                  -- info | warning | critical
   settings jsonb not null,                 -- the rule as the team file states it; a change re-evaluates it silently
@@ -83,6 +84,37 @@ create table if not exists ops.sink_event (
   posted_at timestamptz not null default now(),
   primary key (sink, event_uid)
 );
+
+-- env: environmental data near the teams' animals (animalcentral.environment) -----------------------------------
+-- Facts about the world, not about one team: a fire fetched for one team's animals counts for any team's rule.
+create table if not exists env.fire (
+  uid text primary key,                    -- md5 of satellite, time and position: NRT and SP copies match
+  source text not null,                    -- the FIRMS source it came from: VIIRS_NOAA20_NRT, MODIS_SP, ...
+  satellite text not null,                 -- as shown: VIIRS NOAA-20, MODIS Aqua, ...
+  ts timestamptz not null,                 -- the satellite pass (acq_date + acq_time, UTC)
+  geom geometry(Point, 4326) not null,     -- the centre of the hot spot (375 m across for VIIRS, 1 km for MODIS)
+  confidence text not null,                -- low | nominal | high (MODIS percentages mapped: <30, <80, else)
+  frp double precision,                    -- fire radiative power, MW
+  daynight text,                           -- D | N
+  version text,                            -- e.g. 2.0NRT
+  fetched_at timestamptz not null default now()
+);
+create index if not exists fire_ts_idx on env.fire (ts);
+create index if not exists fire_geom_idx on env.fire using gist (geom);
+-- fire rules ask "within distance_km of this fix" in metres, on the spheroid
+create index if not exists fire_geog_idx on env.fire using gist ((geom::geography));
+create table if not exists env.smoke (
+  uid text primary key,                    -- <day>:<n>, n: its place in the day's file
+  day date not null,                       -- the HMS analysis day (the file); a day's plumes are replaced together
+  start_ts timestamptz not null,           -- the imagery the plume was drawn from
+  end_ts timestamptz not null,
+  density text not null,                   -- light | medium | heavy
+  satellite text,                          -- GOES-EAST, GOES-WEST, ...
+  geom geometry(MultiPolygon, 4326) not null,  -- as drawn, made valid (analysts' rings can cross themselves)
+  fetched_at timestamptz not null default now()
+);
+create index if not exists smoke_day_idx on env.smoke (day);
+create index if not exists smoke_geom_idx on env.smoke using gist (geom);
 
 -- raw: source records exactly as received ------------------------------------
 create table if not exists raw.record (
@@ -351,6 +383,31 @@ returns bytea language sql stable parallel safe as $fn$
       select * from tiles.event_density where z between 8 and 10 and band = 9
         and geom && ST_TileEnvelope(z, x, y, margin => 64.0 / 4096)
     ) d
+  ) t where t.geom is not null
+$fn$;
+
+-- Fire detections and smoke plumes read their tables directly: they change every watch cycle and stay small (only
+-- around the teams' animals for fires; a few dozen plumes a day), so there is no view to refresh. Times are epoch
+-- seconds, for the page's "detected in the last ..." filter.
+create or replace function tiles.fire_detections_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  -- (the row is q, not t: t is a column here, and ST_AsMVT(t) would take the column)
+  select coalesce(ST_AsMVT(q, 'fire_detections', 4096, 'geom'), ''::bytea) from (
+    select f.uid, f.satellite, f.confidence, f.frp, extract(epoch from f.ts)::bigint as t,
+           ST_AsMVTGeom(tiles.to_mercator(f.geom), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from env.fire f
+    where f.geom && tiles.tile_bbox(z, x, y)
+  ) q where q.geom is not null
+$fn$;
+
+create or replace function tiles.smoke_plumes_mvt(z integer, x integer, y integer)
+returns bytea language sql stable parallel safe as $fn$
+  select coalesce(ST_AsMVT(t, 'smoke_plumes', 4096, 'geom'), ''::bytea) from (
+    select s.uid, s.density, s.satellite, extract(epoch from s.start_ts)::bigint as t_start,
+           extract(epoch from s.end_ts)::bigint as t_end,
+           ST_AsMVTGeom(tiles.to_mercator(s.geom), ST_TileEnvelope(z, x, y), 4096, 64, true) as geom
+    from env.smoke s
+    where s.geom && tiles.tile_bbox(z, x, y)
   ) t where t.geom is not null
 $fn$;
 

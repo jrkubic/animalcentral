@@ -31,6 +31,11 @@ TILE_PROPS = {
                             "t_start", "t_end"},
     "event_density": {"source", "scientific_name", "t_start", "t_end", "n"},
 }
+# The environmental layers (issue #22), read straight from env.fire and env.smoke: t is the satellite pass.
+ENV_TILE_PROPS = {
+    "fire_detections": {"uid", "satellite", "confidence", "frp", "t"},
+    "smoke_plumes": {"uid", "density", "satellite", "t_start", "t_end"},
+}
 # What the page reads from the alert features it builds from /api/alerts (alertFeatures), and from /api/alert-areas
 # (tests/test_alerts_api.py checks the API gives exactly these).
 ALERT_PROPS = {"id", "severity", "closed"}
@@ -67,10 +72,11 @@ def test_script_parses():
     subprocess.run(["node", "--check", str(WEB_DIR / "app.js")], check=True)
 
 
-def test_martin_declares_the_four_sources():
+def test_martin_declares_every_source():
     assert martin_functions() == {"study_footprints": "study_footprints_mvt", "tracks": "tracks_mvt",
                                   "receiver_detections": "receiver_detections_mvt",
-                                  "event_density": "event_density_mvt"}
+                                  "event_density": "event_density_mvt", "fire_detections": "fire_detections_mvt",
+                                  "smoke_plumes": "smoke_plumes_mvt"}
     assert "tables:" not in MARTIN_YAML  # Martin's table queries return empty tiles at the antimeridian
 
 
@@ -87,8 +93,32 @@ def test_martin_tile_cache_is_off():
 def test_page_reads_the_properties_the_tiles_carry():
     js = (WEB_DIR / "app.js").read_text()
     used = set(re.findall(r'\["get", "(\w+)"\]', js)) | set(re.findall(r"properties\.(\w+)", js))
-    known = set().union(*TILE_PROPS.values(), ALERT_PROPS, AREA_PROPS)
+    used |= {m for name in ("fireHtml", "smokeHtml") for m in re.findall(r"\bp\.(\w+)", function_body(js, name))}
+    known = set().union(*TILE_PROPS.values(), *ENV_TILE_PROPS.values(), ALERT_PROPS, AREA_PROPS)
     assert used <= known, used - known
+
+
+def test_fire_and_smoke_popups_escape_every_value():
+    js = (WEB_DIR / "app.js").read_text(encoding="utf-8")
+    for name in ("fireHtml", "smokeHtml"):
+        values = re.findall(r"\$\{(.*?)\}", function_body(js, name).rsplit("return ", 1)[1])
+        assert values and all(v.startswith("esc(") for v in values), (name, values)
+
+
+@pytest.mark.db
+def test_fire_and_smoke_tiles_carry_their_properties(db):
+    db.execute("insert into env.fire (uid, source, satellite, ts, geom, confidence, frp) values ('f1', "
+               "'VIIRS_NOAA21_NRT', 'VIIRS NOAA-21', '2026-08-14T13:30:00Z', 'SRID=4326;POINT(-75 35)', "
+               "'nominal', 4.5)")
+    db.execute("insert into env.smoke (uid, day, start_ts, end_ts, density, satellite, geom) values ('2026-08-14:1', "
+               "'2026-08-14', '2026-08-14T12:00:00Z', '2026-08-14T14:20:00Z', 'heavy', 'GOES-EAST', "
+               "'SRID=4326;MULTIPOLYGON(((-76 34,-74 34,-74 36,-76 36,-76 34)))')")
+    db.commit()
+    for source, props in ENV_TILE_PROPS.items():
+        fn = martin_functions()[source]
+        tile = bytes(db.execute(f"select tiles.{fn}(5, 9, 12) as t").fetchone()["t"])
+        assert mvt_has(tile, source, props), source
+        assert bytes(db.execute(f"select tiles.{fn}(4, 0, 0) as t").fetchone()["t"]) == b"", source
 
 
 def function_body(js: str, name: str) -> str:
@@ -292,7 +322,7 @@ def test_page_has_your_tags_and_the_animal_page():
     assert '<section id="tags" hidden>' in html and '<aside id="animal" hidden>' in html
     assert '"/api/tags"' in js and "/api/fixes?deployment=" in js
     assert "#animal=" in js and "Open ${esc(a.animal)}'s page" in js  # alert popups link to the animal's page
-    for layer in ("animal-track", "animal-trail", "animal-now"):
+    for layer in ("animal-track", "animal-trail", "animal-now", "fire", "smoke"):
         assert f'id: "{layer}"' in js
     assert "QUIET_MS = 48 * 3600 * 1000" in js  # reporting: a fix in the last 48 h, as on the dashboard
 

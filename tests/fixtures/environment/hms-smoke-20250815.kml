@@ -1,0 +1,380 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2" xmlns:kml="http://www.opengis.net/kml/2.2" xmlns:atom="http://www.w3.org/2005/Atom">
+<Document>
+<name>HMS Smoke Mapping-20250815</name>
+<description><![CDATA[NOAA Hazard Mapping System multisatellite smoke mapping data.<br>  For product information please visit: <a href="https://www.ospo.noaa.gov/Products/land/hms.html#about">https://www.ospo.noaa.gov/Products/land/hms.html#about</a> ]]></description>
+ <Style id="Smoke_Light_hl">
+   <IconStyle>
+     <scale>1.3</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>4400FF00</color>
+   </PolyStyle>
+ </Style>
+ <Style id="Smoke_Light">
+   <IconStyle>
+     <scale>1.1</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>4400FF00</color>
+   </PolyStyle>
+ </Style>
+ <StyleMap id="Smoke_Light_style">
+   <Pair>
+     <key>normal</key>
+     <styleUrl>#Smoke_Light</styleUrl>
+   </Pair>
+   <Pair>
+     <key>highlight</key>
+     <styleUrl>#Smoke_Light_hl</styleUrl>
+   </Pair>
+ </StyleMap>
+ <Style id="Smoke_Medium_hl">
+   <IconStyle>
+     <scale>1.3</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>4400FFFF</color>
+   </PolyStyle>
+ </Style>
+ <Style id="Smoke_Medium">
+   <IconStyle>
+     <scale>1.1</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>4400FFFF</color>
+   </PolyStyle>
+ </Style>
+ <StyleMap id="Smoke_Medium_style">
+   <Pair>
+     <key>normal</key>
+     <styleUrl>#Smoke_Medium</styleUrl>
+   </Pair>
+   <Pair>
+     <key>highlight</key>
+     <styleUrl>#Smoke_Medium_hl</styleUrl>
+   </Pair>
+ </StyleMap>
+ <Style id="Smoke_Heavy_hl">
+   <IconStyle>
+     <scale>1.3</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>440000FF</color>
+   </PolyStyle>
+ </Style>
+ <Style id="Smoke_Heavy">
+   <IconStyle>
+     <scale>1.1</scale>
+     <Icon>
+       <href>http://maps.google.com/mapfiles/kml/pushpin/ylw-pushpin.png</href>
+     </Icon>
+     <hotSpot x="20" y="2" xunits="pixels" yunits="pixels"/>
+   </IconStyle>
+   <LineStyle>
+     <color>FFFFFFFF</color>
+     <width>1</width>
+   </LineStyle>
+   <PolyStyle>
+     <color>440000FF</color>
+   </PolyStyle>
+ </Style>
+ <StyleMap id="Smoke_Heavy_style">
+   <Pair>
+     <key>normal</key>
+     <styleUrl>#Smoke_Heavy</styleUrl>
+   </Pair>
+   <Pair>
+     <key>highlight</key>
+     <styleUrl>#Smoke_Heavy_hl</styleUrl>
+   </Pair>
+ </StyleMap>
+ <Folder>
+   <name>Overlay</name>
+   <ScreenOverlay>
+    <name>NOAA logo</name>
+   </ScreenOverlay>
+</Folder>
+<Folder>
+<name>Smoke (Light)</name>
+<Placemark><description><![CDATA[<div style="width:170px;">Start Time: 2025227 1200UTC<br>End Time: 2025227 1420UTC<br>Density: Light<br>Satellite: GOES-WEST</div>]]></description>
+<styleUrl>#Smoke_Light_style</styleUrl>
+<Polygon>
+  <tessellate>1</tessellate>
+  <gx:drawOrder>0</gx:drawOrder>
+  <outerBoundaryIs>
+    <LinearRing>
+      <coordinates>
+        -110.844560,58.743676,0
+        -112.354320,58.143410,0
+        -114.209690,57.670473,0
+        -116.483430,57.324865,0
+        -119.193720,57.652283,0
+        -122.376950,57.997891,0
+        -126.178640,58.452638,0
+        -132.335920,59.652946,0
+        -135.155350,60.539703,0
+        -136.883390,61.471935,0
+        -138.111210,63.040813,0
+        -138.043000,64.859802,0
+        -137.451820,66.474155,0
+        -136.701490,67.747448,0
+        -135.905680,68.702417,0
+        -134.095200,70.009914,0
+        -132.063070,70.794254,0
+        -129.880280,71.317214,0
+        -127.652020,71.158052,0
+        -124.969010,71.044365,0
+        -121.244630,70.221048,0
+        -119.986320,69.902758,0
+        -119.116410,69.620781,0
+        -118.300050,69.257498,0
+        -114.837160,67.847680,0
+        -113.818530,67.338363,0
+        -112.220380,66.731761,0
+        -110.417020,66.210589,0
+        -108.669200,66.227954,0
+        -106.859490,66.209393,0
+        -105.272510,66.497090,0
+        -103.973230,66.691982,0
+        -101.987200,66.988960,0
+        -100.411130,67.001130,0
+        -100.031000,66.934227,0
+        -99.842455,66.736558,0
+        -99.718268,66.452226,0
+        -99.799759,66.231037,0
+        -100.218850,65.811942,0
+        -100.556460,65.567470,0
+        -101.301520,65.101808,0
+        -102.558800,64.414958,0
+        -103.688030,63.821240,0
+        -104.572790,63.169314,0
+        -105.506250,62.342127,0
+        -106.597640,61.672739,0
+        -109.013260,59.941062,0
+        -109.828160,59.286225,0
+        -110.584860,58.893324,0
+        -110.844560,58.743676,0
+      </coordinates>
+    </LinearRing>
+  </outerBoundaryIs>
+</Polygon>
+</Placemark>
+</Folder>
+<Folder>
+<name>Smoke (Medium)</name>
+<Placemark><description><![CDATA[<div style="width:170px;">Start Time: 2025227 1200UTC<br>End Time: 2025227 1420UTC<br>Density: Medium<br>Satellite: GOES-WEST</div>]]></description>
+<styleUrl>#Smoke_Medium_style</styleUrl>
+<Polygon>
+  <tessellate>1</tessellate>
+  <gx:drawOrder>1</gx:drawOrder>
+  <outerBoundaryIs>
+    <LinearRing>
+      <coordinates>
+        -113.131190,59.573663,0
+        -113.831540,59.603465,0
+        -114.516990,59.722675,0
+        -115.135390,59.961093,0
+        -115.902800,60.110105,0
+        -116.409440,60.393227,0
+        -116.972710,60.854717,0
+        -117.373170,61.096861,0
+        -118.053040,61.432137,0
+        -118.388320,61.739474,0
+        -118.518700,62.056123,0
+        -118.760840,62.531098,0
+        -119.049550,62.875687,0
+        -119.319640,63.071265,0
+        -119.980880,63.387914,0
+        -120.306840,63.536926,0
+        -120.561080,63.538482,0
+        -120.777150,63.441625,0
+        -120.792050,63.255360,0
+        -120.769690,62.920084,0
+        -120.739890,62.458148,0
+        -120.836750,61.899355,0
+        -120.948510,61.422517,0
+        -121.219540,60.966476,0
+        -121.461680,60.575320,0
+        -121.958190,60.372623,0
+        -122.645040,60.302774,0
+        -123.390100,60.384265,0
+        -123.669500,60.523963,0
+        -123.750990,60.826643,0
+        -123.720120,61.236253,0
+        -123.615820,61.705639,0
+        -123.451900,62.234631,0
+        -123.377400,62.674215,0
+        -123.340140,63.158503,0
+        -123.414650,63.665142,0
+        -123.675420,64.015319,0
+        -124.442830,64.462354,0
+        -125.247490,64.849784,0
+        -125.696290,65.471145,0
+        -125.769050,66.067774,0
+        -125.550770,66.693506,0
+        -125.038270,67.254215,0
+        -124.430270,67.610276,0
+        -123.382530,67.974074,0
+        -122.145620,68.148697,0
+        -121.228850,67.915867,0
+        -120.224770,67.697588,0
+        -119.642690,67.522965,0
+        -118.289360,67.217375,0
+        -117.590870,66.911785,0
+        -117.485400,66.718253,0
+        -117.448150,66.517087,0
+        -117.425790,66.286119,0
+        -117.388540,66.032800,0
+        -117.321490,65.704974,0
+        -117.291680,65.660271,0
+        -117.261880,65.317544,0
+        -117.127770,64.997169,0
+        -117.135220,64.818355,0
+        -117.023460,64.714047,0
+        -116.867000,64.609739,0
+        -116.680740,64.229759,0
+        -116.583880,64.103099,0
+        -116.427420,64.058396,0
+        -116.263500,64.058396,0
+        -116.107040,64.155253,0
+        -116.054890,64.274463,0
+        -116.069790,64.468178,0
+        -116.203900,64.624640,0
+        -116.382710,64.855608,0
+        -116.516820,65.116378,0
+        -116.613680,65.511259,0
+        -116.568980,65.794381,0
+        -116.300760,66.077503,0
+        -115.950580,66.308471,0
+        -115.682360,66.368076,0
+        -115.198070,66.137108,0
+        -114.818090,65.943393,0
+        -114.482810,65.608116,0
+        -114.348700,65.243038,0
+        -114.073030,65.101477,0
+        -113.968720,64.989718,0
+        -113.886770,64.766201,0
+        -113.782460,64.483079,0
+        -113.760110,64.222309,0
+        -113.707950,63.909384,0
+        -113.648350,63.685867,0
+        -113.573840,63.529405,0
+        -113.372680,63.261184,0
+        -113.059750,63.097271,0
+        -112.843690,63.015315,0
+        -112.568020,62.881204,0
+        -112.076280,62.717291,0
+        -111.711200,62.575730,0
+        -111.442980,62.486323,0
+        -111.286520,62.210652,0
+        -111.271610,61.972233,0
+        -111.316320,61.748716,0
+        -111.450430,61.480495,0
+        -111.659040,61.063262,0
+        -112.016670,60.720536,0
+        -112.314700,60.437414,0
+        -112.590370,60.064885,0
+        -112.925640,59.744510,0
+        -113.067200,59.602949,0
+        -113.131190,59.573663,0
+      </coordinates>
+    </LinearRing>
+  </outerBoundaryIs>
+</Polygon>
+</Placemark>
+</Folder>
+<Folder>
+<name>Smoke (Heavy)</name>
+<Placemark><description><![CDATA[<div style="width:170px;">Start Time: 2025227 1200UTC<br>End Time: 2025227 1420UTC<br>Density: Heavy<br>Satellite: GOES-WEST</div>]]></description>
+<styleUrl>#Smoke_Heavy_style</styleUrl>
+<Polygon>
+  <tessellate>1</tessellate>
+  <gx:drawOrder>2</gx:drawOrder>
+  <outerBoundaryIs>
+    <LinearRing>
+      <coordinates>
+        -123.713660,65.644701,0
+        -123.994420,65.669115,0
+        -124.367950,65.764330,0
+        -124.665810,65.849779,0
+        -124.880650,65.971850,0
+        -125.024690,66.047533,0
+        -125.036900,66.103686,0
+        -124.995400,66.132983,0
+        -124.900180,66.159838,0
+        -124.851350,66.179369,0
+        -124.761020,66.169604,0
+        -124.553500,66.137865,0
+        -124.448520,66.069506,0
+        -124.204380,65.942553,0
+        -123.991980,65.859545,0
+        -123.791780,65.798510,0
+        -123.681920,65.771654,0
+        -123.601350,65.742358,0
+        -123.574500,65.703295,0
+        -123.569610,65.671557,0
+        -123.594030,65.649584,0
+        -123.611120,65.644701,0
+        -123.684360,65.637377,0
+        -123.713660,65.644701,0
+      </coordinates>
+    </LinearRing>
+  </outerBoundaryIs>
+</Polygon>
+</Placemark>
+</Folder>
+<Folder>
+<name>Crafted for the tests</name>
+<Placemark><description><![CDATA[<div style="width:170px;">Satellite: GOES-EAST</div>]]></description>
+<styleUrl>#Smoke_Medium_style</styleUrl>
+<Polygon><outerBoundaryIs><LinearRing><coordinates>
+-76.0,34.0,0 -74.0,36.0,0 -74.0,34.0,0 -76.0,36.0,0 -76.0,34.0,0
+</coordinates></LinearRing></outerBoundaryIs></Polygon>
+</Placemark>
+<Placemark><description><![CDATA[Start Time: 2025227 1200UTC<br>End Time: 2025227 1420UTC<br>Density: Light<br>Satellite: GOES-WEST]]></description>
+<Point><coordinates>-80,35,0</coordinates></Point>
+</Placemark>
+</Folder>
+</Document>
+</kml>

@@ -127,3 +127,8 @@ def test_redirect_is_refused_when_not_following(httpx_mock):
     httpx_mock.add_response(url=URL, method="POST", status_code=302, headers={"Location": "https://elsewhere.test/"})
     with pytest.raises(HttpError, match="redirect"):
         make(follow_redirects=False).post(URL, content=b"x")
+
+
+def test_not_modified_is_an_answer_not_a_redirect(httpx_mock):
+    httpx_mock.add_response(url=URL, status_code=304)
+    assert make(follow_redirects=False).get(URL, headers={"If-None-Match": '"v1"'}).status_code == 304

@@ -1,10 +1,10 @@
-"""Command line: init-db, ingest, import, watch, alerts, push, map, qc, report, serve."""
+"""Command line: init-db, ingest, import, watch, alerts, environment, push, map, qc, report, serve."""
 from __future__ import annotations
 
 import logging
 import signal
 import threading
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Callable
 
@@ -12,6 +12,7 @@ import typer
 
 from animalcentral import alerts as alert_rules
 from animalcentral import config
+from animalcentral import environment as env_data
 from animalcentral import thingsboard as tb_sink
 from animalcentral import watch as watch_loop
 from animalcentral.connectors import atn, movebank, obis
@@ -289,9 +290,9 @@ def watch(
     except TeamError as exc:
         typer.secho(f"{team_file}: {exc}", fg="red", err=True)
         raise typer.Exit(2)
-    if not replay and not team.feeds:
-        typer.secho(f"{team_file} has no [feeds.<vendor>] tables: nothing to watch (see README, Live feeds)",
-                    fg="red", err=True)
+    if not replay and not team.feeds and not team.environment:
+        typer.secho(f"{team_file} has no [feeds.<vendor>] or [environment.<source>] tables: nothing to watch (see "
+                    "README, Live feeds)", fg="red", err=True)
         raise typer.Exit(2)
     stop = threading.Event()
 
@@ -376,6 +377,58 @@ def alerts_cmd(
         for t in current:
             typer.echo(f"  {_alert_line(t, 'since ' + t['opened_at'][:16].replace('T', ' '), t['message'])}")
         _exit_if_failed(conn, run_ids)
+
+
+def _day(value: str | None, option: str) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError:
+        raise typer.BadParameter(f"not a date: {value!r} (example: 2024-08-15)", param_hint=option)
+
+
+@app.command("environment")
+def environment_cmd(
+    team_file: Path = typer.Argument(..., exists=True, dir_okay=False, help="The team's project file (TOML), with "
+                                     "[environment.<source>] tables."),
+    start: str | None = typer.Option(None, "--start", help="Load history from this day (YYYY-MM-DD, UTC). Default: "
+                                     "a live pull, as each watch cycle does (today and the days since the last)."),
+    end: str | None = typer.Option(None, "--end", help="The last day to load with --start (default: today)."),
+) -> None:
+    """Fetch fire detections (NASA FIRMS) and smoke plumes (NOAA HMS) around the team's animals, then evaluate the
+    alert rules without notifying, so loading history never sends anything."""
+    first, last = _day(start, "--start"), _day(end, "--end")
+    if last and not first:
+        raise typer.BadParameter("give --start too", param_hint="--end")
+    if first and last and last < first:
+        raise typer.BadParameter("must not be before --start", param_hint="--end")
+    try:
+        team = load_team(team_file)
+    except TeamError as exc:
+        typer.secho(f"{team_file}: {exc}", fg="red", err=True)
+        raise typer.Exit(2)
+    if not team.environment:
+        typer.secho(f"{team_file} has no [environment.<source>] tables: nothing to fetch (see README, Fire and smoke)",
+                    fg="red", err=True)
+        raise typer.Exit(2)
+
+    def fetch(run_id: int, skips: Skips) -> tuple[int, int]:
+        results = env_data.pull(conn, team, now=alert_rules.utcnow(), start=first, end=last)
+        for r in results:
+            typer.echo(f"  {r.line()}")
+            for failure in r.failures:  # counted as the run's errors: what the other requests brought is stored
+                skips.add(r.source, failure)
+        return sum(r.records for r in results), 0
+
+    run_ids: list[int] = []
+    with connect() as conn:
+        _step(conn, "team", "environment", fetch, run_ids)
+        if team.alerts:
+            _step(conn, "team", "alerts", lambda run_id, skips: (len(alert_rules.evaluate(conn, team)), 0), run_ids)
+        typer.echo("\nEnvironment report")
+        _print_report(conn, run_ids)
+        _exit_if_failed(conn, run_ids)
+        if conn.execute("select 1 from ops.ingest_run where id = any(%s) and errors > 0", (run_ids,)).fetchone():
+            raise typer.Exit(1)
 
 
 @app.command()

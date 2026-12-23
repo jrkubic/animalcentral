@@ -1,9 +1,10 @@
 """Alerts (design §5): episodes computed from each deployment's history by the team file's [[alert]] rules.
 
 An episode opens and may close. It is computed per rule and deployment from that deployment's own fixes inside its
-deployment window, with fixes after `now` left out, so the same data always gives the same episodes. Geofence,
-stationary and cluster rules leave out QC-flagged fixes, whose positions are not to be trusted (cluster rules use GPS
-fixes only: Argos error is larger than any useful cluster); silence and battery count them, since a class B fix is a
+deployment window, with fixes after `now` left out, so the same data always gives the same episodes (for fire rules,
+the same data includes the fire detections and smoke plumes stored by animalcentral.environment). Geofence,
+stationary, cluster and fire rules leave out QC-flagged fixes, whose positions are not to be trusted (cluster rules use
+GPS fixes only: Argos error is larger than any useful cluster); silence and battery count them, since a class B fix is a
 poor position but still proof that the tag transmits (and a voltage reading is a voltage reading) (with 40% of
 turtle Argos fixes flagged B or Z, ignoring them made the demo's 48 h rule fire on tags that were sending daily).
 Team data is small, so this runs in Python over every fix each time.
@@ -29,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from animalcentral.http import Http, HttpError
 from animalcentral.mappers.team import deployment_uid
-from animalcentral.team import CLUSTER_MIN_FIXES, AlertRule, Deployment, Team, iso_z
+from animalcentral.team import CLUSTER_MIN_FIXES, CONFIDENCES, SMOKE_DENSITIES, AlertRule, Deployment, Team, iso_z
 
 log = logging.getLogger(__name__)
 EARTH_M = 6_371_008.8  # mean Earth radius (IUGG)
@@ -51,6 +52,20 @@ class Fix:
     flagged: bool = False  # carries QC flags: only silence and battery use it (see the module docstring)
     volts: float | None = None  # the main battery voltage with this fix, where reported (Lotek, Vectronic)
     sensor: str | None = None  # gps | argos | ...: cluster rules use GPS fixes only
+    exposure: Exposure | None = None  # fire rules: the fire or smoke this fix was near (PostGIS decides, see _found)
+
+
+@dataclass(frozen=True)
+class Exposure:
+    """What made a fix count for a fire rule: the nearest qualifying detection, and/or the densest plume over it."""
+    fire_km: float | None = None  # the nearest detection's distance
+    fire_ts: datetime | None = None
+    frp: float | None = None  # its fire radiative power, MW
+    satellite: str | None = None
+    fires: int = 0  # detections within distance_km and `hours`
+    smoke: str | None = None  # light | medium | heavy
+    smoke_start: datetime | None = None
+    smoke_end: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -245,9 +260,44 @@ def _cluster(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) ->
     return found
 
 
+def _fire(rule: AlertRule, d: Deployment, fixes: list[Fix], now: datetime) -> list[Episode]:
+    """A fix within distance_km of a fire detected no more than `hours` before or after it, or under a plume at least
+    as dense as `smoke` (drawn from imagery no more than `hours` before or after). Like an "enter" geofence: opens at
+    the first such fix and closes at the next fix with neither. The details give what the opening fix was near, and
+    the closest any fix of the episode came to a fire."""
+    found, run = [], []
+
+    def details(run: list[Fix]) -> dict[str, Any]:
+        e = run[0].exposure
+        out: dict[str, Any] = {k: v for k, v in (("distance_km", rule.distance_km), ("smoke", rule.smoke),
+                                                 ("hours", rule.hours)) if v is not None}
+        if e.fire_km is not None:
+            out.update(fire_km=round(e.fire_km, 2), fire_at=iso_z(e.fire_ts), frp=e.frp, satellite=e.satellite,
+                       fires=e.fires)
+        if e.smoke:
+            out.update(smoke_density=e.smoke, smoke_from=iso_z(e.smoke_start), smoke_to=iso_z(e.smoke_end))
+        near = [f.exposure.fire_km for f in run if f.exposure.fire_km is not None]
+        if near:
+            out["closest_km"] = round(min(near), 2)
+        out["fixes"] = len(run)
+        return out
+
+    reason = " and ".join(filter(None, [rule.distance_km and f"no fire within {rule.distance_km:g} km",
+                                        rule.smoke and "out of the smoke"]))
+    for f in fixes:
+        if f.exposure is not None:
+            run.append(f)
+        elif run:
+            found.append(Episode(run[0].ts, run[0], f.ts, reason, details(run)))
+            run = []
+    if run:
+        found.append(Episode(run[0].ts, run[0], details=details(run)))
+    return found
+
+
 RULES: dict[str, Callable[[AlertRule, Deployment, list[Fix], datetime], list[Episode]]] = {
     "silence": _silence, "geofence": _geofence, "stationary": _stationary, "battery": _battery,
-    "cluster": _cluster}
+    "cluster": _cluster, "fire": _fire}
 # Rules about the tag rather than where the animal is: a QC-flagged position says nothing against them.
 COUNTS_FLAGGED = {"silence", "battery"}
 
@@ -284,6 +334,34 @@ from canonical.event e
 left join raw.record r on r.source = 'team' and r.kind = 'fix' and r.source_key = e.source_record_id
 where e.study_uid = %s and e.sensor_type not in ('acoustic', 'deployment')
 """
+# The fixes of the study near a fire or under smoke, for one fire rule: the nearest detection of at least
+# min_confidence within `metres` and `hours` (distance on the spheroid; ties to the earlier detection), with how many
+# there were, and the densest plume at least `smoke` over the fix (point in polygon as for geofences) from imagery
+# within `hours`. A rule without a distance or a smoke density skips that half (its parameter is null).
+EXPOSURE_SQL = """
+select e.uid, f.m / 1000 as fire_km, f.ts as fire_ts, f.frp, f.satellite, f.n as fires,
+       s.density as smoke, s.start_ts as smoke_start, s.end_ts as smoke_end
+from canonical.event e
+left join lateral (
+  select x.ts, x.frp, x.satellite, ST_Distance(x.geom::geography, e.geom::geography) as m, count(*) over () as n
+  from env.fire x
+  where %(metres)s::float8 is not null and x.ts between e.ts - %(hours)s and e.ts + %(hours)s
+    and array_position(%(levels)s::text[], x.confidence) >= %(confidence)s
+    and ST_DWithin(x.geom::geography, e.geom::geography, %(metres)s::float8)
+  order by m, x.ts, x.uid
+  limit 1
+) f on true
+left join lateral (
+  select p.density, p.start_ts, p.end_ts
+  from env.smoke p
+  where %(smoke)s::int is not null and array_position(%(densities)s::text[], p.density) >= %(smoke)s::int
+    and e.ts between p.start_ts - %(hours)s and p.end_ts + %(hours)s and ST_Covers(p.geom, e.geom)
+  order by array_position(%(densities)s::text[], p.density) desc, p.start_ts, p.uid
+  limit 1
+) s on true
+where e.study_uid = %(study)s and e.sensor_type not in ('acoustic', 'deployment')
+  and (f.m is not null or s.density is not null)
+"""
 UPSERT_RULE = """
 insert into ops.alert_rule (study_uid, rule_id, kind, name, severity, settings, area, area_name)
 values (%s, %s, %s, %s, %s, %s, ST_GeomFromText(%s, 4326), %s)
@@ -311,6 +389,14 @@ def message(rule: AlertRule, d: Deployment, ep: Episode) -> str:
         n, visits = ep.details["visits"], "visit" if ep.details["visits"] == 1 else "visits"
         return (f"{d.animal}: a cluster of {ep.details['fixes']} fixes within {rule.radius_m:g} m, "
                 f"{ep.details['hours']:g} h on site over {n} {visits}")
+    if rule.kind == "fire":
+        e, parts = ep.fix.exposure, []
+        if e.fire_km is not None:
+            power = f", {e.frp:g} MW" if e.frp is not None else ""
+            parts.append(f"{e.fire_km:.1f} km from a fire detected {_utc(e.fire_ts)} ({e.satellite}{power})")
+        if e.smoke:
+            parts.append(f"under {e.smoke} smoke (NOAA HMS, {_utc(e.smoke_start)} to {_utc(e.smoke_end)})")
+        return f"{d.animal}: {' and '.join(parts)}"
     return (f"{d.animal} has stayed within {rule.radius_m:g} m for {rule.hours:g} h or more (possible mortality or "
             "a shed tag)")
 
@@ -345,6 +431,17 @@ def _sync_rules(conn: psycopg.Connection, team: Team, study_uid: str) -> set[str
     return fresh
 
 
+def _exposures(conn: psycopg.Connection, rule: AlertRule, study_uid: str) -> dict[str, Exposure]:
+    """{fix uid: Exposure} for the study's fixes that count for this fire rule."""
+    params = {"study": study_uid, "hours": timedelta(hours=rule.hours),
+              "metres": rule.distance_km * 1000 if rule.distance_km else None,
+              "levels": list(CONFIDENCES), "confidence": CONFIDENCES.index(rule.min_confidence or "nominal") + 1,
+              "densities": list(SMOKE_DENSITIES),
+              "smoke": SMOKE_DENSITIES.index(rule.smoke) + 1 if rule.smoke else None}
+    return {r["uid"]: Exposure(r["fire_km"], r["fire_ts"], r["frp"], r["satellite"], r["fires"] or 0, r["smoke"],
+                               r["smoke_start"], r["smoke_end"]) for r in conn.execute(EXPOSURE_SQL, params)}
+
+
 def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
            ) -> dict[tuple[str, str, datetime], tuple[AlertRule, Deployment, Episode]]:
     by_dep: dict[str, list[dict]] = {}
@@ -352,10 +449,11 @@ def _found(conn: psycopg.Connection, team: Team, study_uid: str, now: datetime
         by_dep.setdefault(r["deployment_uid"], []).append(r)
     found = {}
     for rule in team.alerts:
+        near = _exposures(conn, rule, study_uid) if rule.kind == "fire" else {}
         for d in team.deployments:
             uid = deployment_uid(team.key(d))
             fixes = [Fix(r["uid"], r["ts"], r["lon"], r["lat"], rule.id in r["inside"], r["flagged"], r["volts"],
-                         r["sensor"]) for r in by_dep.get(uid, ())]
+                         r["sensor"], near.get(r["uid"])) for r in by_dep.get(uid, ())]
             for ep in episodes(rule, d, fixes, now):
                 found[(rule.id, uid, ep.opened_at)] = (rule, d, ep)
     return found

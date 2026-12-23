@@ -21,3 +21,9 @@ postgres:
     event_density:
       schema: tiles
       function: event_density_mvt
+    fire_detections:
+      schema: tiles
+      function: fire_detections_mvt
+    smoke_plumes:
+      schema: tiles
+      function: smoke_plumes_mvt

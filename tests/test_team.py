@@ -306,7 +306,8 @@ def test_a_geojson_file_without_polygons_is_a_clear_error(tmp_path):
 
 
 @pytest.mark.parametrize("rule, message", [
-    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery, cluster)"),
+    ('kind = "teleport"', "alert 1: unknown kind 'teleport' (one of silence, geofence, stationary, battery, cluster, "
+                          "fire)"),
     ('kind = "cluster"\nradius_m = 200', "alert 1 (cluster-1): missing window_hours"),
     ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_fixes = 1', "min_fixes must be a whole number of 2"),
     ('kind = "cluster"\nradius_m = 200\nwindow_hours = 72\nmin_hours = 0', "min_hours must be a number above 0"),
@@ -351,6 +352,70 @@ def test_alert_ids_must_be_unique(tmp_path):
     rule = '\n[[alert]]\nid = "quiet"\nkind = "silence"\nhours = 1\n'
     with pytest.raises(TeamError, match="alert 2: id 'quiet' is used twice"):
         load_team(write(tmp_path, GOOD + rule + rule))
+
+
+ENVIRONMENT = """
+[environment.fire]
+map_key_env = "FIRMS_MAP_KEY"
+
+[environment.smoke]
+"""
+
+
+def test_environment_tables_are_read_with_their_defaults(tmp_path):
+    team = load_team(write(tmp_path, GOOD + ENVIRONMENT))
+    assert team.environment == {"fire": {"map_key_env": "FIRMS_MAP_KEY", "satellites": ["VIIRS_NOAA20", "VIIRS_NOAA21"],
+                                         "margin_km": 50.0}, "smoke": {}}
+    text = GOOD + ENVIRONMENT.replace('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nsatellites = ["MODIS"]\nmargin_km = 20')
+    assert load_team(write(tmp_path, text)).environment["fire"] == {
+        "map_key_env": "FIRMS_MAP_KEY", "satellites": ["MODIS"], "margin_km": 20.0}
+    assert load_team(write(tmp_path, GOOD)).environment == {}
+
+
+@pytest.mark.parametrize("change, message", [
+    (('map_key_env = "FIRMS_MAP_KEY"', ''), "[environment.fire]: missing map_key_env"),
+    (('map_key_env = "FIRMS_MAP_KEY"', 'map_key_env = "0123456789abcdef0123456789abcdef"'),
+     "[environment.fire]: map_key_env must name an environment variable"),
+    (('map_key_env = "FIRMS_MAP_KEY"', 'map_key = "abc"'), "[environment.fire]: unknown setting map_key"),
+    (('[environment.smoke]', '[environment.smoke]\nkey_env = "X"'), "[environment.smoke]: unknown setting key_env (it "
+                                                                    "takes none"),
+    (('[environment.smoke]', '[environment.snow]'), "[environment.snow]: unknown source (one of fire, smoke)"),
+    (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nsatellites = ["VIIRS_SNPP_NRT"]'), "satellites must be a list of"),
+    (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nsatellites = []'), "satellites must be a list of"),
+    (('"FIRMS_MAP_KEY"', '"FIRMS_MAP_KEY"\nmargin_km = 0'), "margin_km must be a number above 0"),
+])
+def test_environment_validation_errors_are_clear(tmp_path, change, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, (GOOD + ENVIRONMENT).replace(*change)))
+    assert message in str(exc.value)
+    assert "0123456789abcdef" not in str(exc.value)  # a key pasted in place of a variable name is never echoed
+
+
+def test_a_fire_rule_is_read_with_its_defaults(tmp_path):
+    text = GOOD + ENVIRONMENT + '\n[[alert]]\nkind = "fire"\ndistance_km = 10\n\n[[alert]]\nkind = "fire"\nsmoke = ' \
+        '"heavy"\nhours = 6\n\n[[alert]]\nkind = "fire"\ndistance_km = 5\nsmoke = "light"\nmin_confidence = "high"\n'
+    near, smoky, both = load_team(write(tmp_path, text)).alerts
+    assert (near.distance_km, near.smoke, near.hours, near.min_confidence) == (10.0, None, 24.0, "nominal")
+    assert (smoky.distance_km, smoky.smoke, smoky.hours, smoky.min_confidence) == (None, "heavy", 6.0, None)
+    assert (both.distance_km, both.smoke, both.min_confidence) == (5.0, "light", "high")
+    assert near.settings() == {"kind": "fire", "name": "fire-1", "severity": "warning", "hours": 24.0,
+                               "distance_km": 10.0, "min_confidence": "nominal"}
+
+
+@pytest.mark.parametrize("rule, environment, message", [
+    ('kind = "fire"', ENVIRONMENT, "give distance_km (a fire this close), smoke (a plume this dense), or both"),
+    ('kind = "fire"\ndistance_km = 10', "\n[environment.smoke]\n", "distance_km needs an [environment.fire] table"),
+    ('kind = "fire"\nsmoke = "medium"', "", "smoke needs an [environment.smoke] table"),
+    ('kind = "fire"\nsmoke = "thick"', ENVIRONMENT, "smoke must be one of light, medium, heavy, got 'thick'"),
+    ('kind = "fire"\ndistance_km = 10\nmin_confidence = "certain"', ENVIRONMENT, "min_confidence must be one of low,"),
+    ('kind = "fire"\nsmoke = "light"\nmin_confidence = "low"', ENVIRONMENT, "min_confidence is about fire detections"),
+    ('kind = "fire"\ndistance_km = -1', ENVIRONMENT, "distance_km must be a number above 0"),
+    ('kind = "fire"\ndistance_km = 10\nradius_m = 5', ENVIRONMENT, "unknown setting radius_m (a fire rule takes"),
+])
+def test_fire_rule_validation_errors_are_clear(tmp_path, rule, environment, message):
+    with pytest.raises(TeamError) as exc:
+        load_team(write(tmp_path, GOOD + environment + "\n[[alert]]\n" + rule + "\n"))
+    assert message in str(exc.value)
 
 
 @pytest.mark.parametrize("notify, message", [

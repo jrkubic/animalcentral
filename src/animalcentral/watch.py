@@ -4,8 +4,8 @@ Each cycle pulls every configured feed since its cursor and imports what came th
 import (`import_inputs`), each feed as its own ops.ingest_run (source `team`, step `feed:<vendor>`). A feed's cursor
 moves only after its import has committed, so a failed pull or import is simply asked for again next cycle (the
 import is idempotent). A failing feed never stops the others. Then the team source is mapped and QC'd, the
-post-cycle steps run (the alert rules, then ThingsBoard), and the tile views are refreshed when new fixes arrived and
-the last refresh is at least `tiles_every` old.
+post-cycle steps run (fire and smoke near the animals, the alert rules, then ThingsBoard), and the tile views are
+refreshed when new fixes arrived and the last refresh is at least `tiles_every` old.
 
 `--replay <folder>` swaps the vendor clients for files on disk (Replay), so the loop can be shown without accounts.
 """
@@ -24,6 +24,7 @@ from typing import Any, Callable, ContextManager, Protocol, Sequence
 import psycopg
 
 from animalcentral import alerts as alert_rules
+from animalcentral import environment as env_data
 from animalcentral import thingsboard as tb_sink
 from animalcentral.feeds import CLIENTS, make_http
 from animalcentral.feeds.common import FeedError, Pull, load_cursor
@@ -89,6 +90,20 @@ class Cycle:
         return bool(self.failed_steps) or any(not f.ok for f in self.feeds)
 
 
+def environment(conn: psycopg.Connection, team: Team, cycle: Cycle) -> tuple[int, str]:
+    """Fetch the fire detections and smoke plumes around the team's animals (issue #22), before the alerts step so a
+    fire rule sees them. What came is stored even when a request fails; the step then fails, listing it, and the
+    source asks for the same days again next cycle. Only for a team file with [environment.<source>] tables."""
+    results = env_data.pull(conn, team, now=cycle.started)
+    line = "; ".join(r.line() for r in results)
+    if any(r.failures for r in results):
+        raise env_data.EnvError(line)
+    return sum(r.records for r in results), line
+
+
+environment.wanted = lambda team: bool(team.environment)  # type: ignore[attr-defined]
+
+
 def alerts(conn: psycopg.Connection, team: Team, cycle: Cycle) -> int:
     """Evaluate the team's alert rules as of the cycle's start, as a live run, and send what is pending (design §5).
     A transition that could not be sent fails the step and goes out with a later cycle."""
@@ -106,7 +121,8 @@ thingsboard.wanted = lambda team: bool(team.thingsboard)  # type: ignore[attr-de
 
 # Steps run after QC, in order, each as its own ops.ingest_run (step = the function's name): fn(conn, team, cycle)
 # -> records, or (records, message). A step with a `wanted(team)` that is false is left out of the cycle.
-POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int | tuple[int, str]]] = [alerts, thingsboard]
+POST_CYCLE: list[Callable[[psycopg.Connection, Team, Cycle], int | tuple[int, str]]] = [
+    environment, alerts, thingsboard]
 
 
 def live_feeds(team: Team, https: dict[str, Http], env: dict[str, str] | None = None) -> list[Feed]:
